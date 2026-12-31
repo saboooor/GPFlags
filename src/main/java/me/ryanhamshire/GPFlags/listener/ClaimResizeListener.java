@@ -3,16 +3,11 @@ package me.ryanhamshire.GPFlags.listener;
 import me.ryanhamshire.GPFlags.Flag;
 import me.ryanhamshire.GPFlags.FlagManager;
 import me.ryanhamshire.GPFlags.GPFlags;
-import me.ryanhamshire.GPFlags.event.PlayerPostClaimBorderEvent;
 import me.ryanhamshire.GPFlags.flags.FlagDef_ChangeBiome;
 import me.ryanhamshire.GPFlags.flags.FlagDefinition;
-import me.ryanhamshire.GPFlags.util.Util;
 import me.ryanhamshire.GriefPrevention.Claim;
 import me.ryanhamshire.GriefPrevention.events.ClaimResizeEvent;
-import org.bukkit.Bukkit;
-import org.bukkit.Location;
 import org.bukkit.World;
-import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -20,35 +15,12 @@ import org.bukkit.event.Listener;
 public class ClaimResizeListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    private void onClaimResize(ClaimResizeEvent event) {
+    void onClaimResize(ClaimResizeEvent event) {
         Claim claimTo = event.getTo();
         Claim claimFrom = event.getFrom();
         World world = claimFrom.getGreaterBoundaryCorner().getWorld();
         if (world == null) return;
-        for (Player player : world.getPlayers()) {
-            Location loc = Util.getInBoundsLocation(player);
-
-            // Resizing a claim and falling on the outside
-            if (!claimTo.contains(loc, false, false) && claimFrom.contains(loc, false, false)) {
-                Claim parent = claimFrom.parent;
-                PlayerPostClaimBorderEvent borderEvent;
-                // Falling in the parent claim
-                if (parent != null && parent.contains(loc, false, false)) {
-                    borderEvent = new PlayerPostClaimBorderEvent(player, claimFrom, parent, loc, loc);
-                } else {
-                    // Falling in the non-claim
-                    borderEvent = new PlayerPostClaimBorderEvent(player, claimFrom, null, loc, loc);
-                }
-                Bukkit.getPluginManager().callEvent(borderEvent);
-                continue;
-            }
-            // Resizing a claim and falling on the inside
-            if (claimTo.contains(loc, false, false) && !claimFrom.contains(loc, false, false)) {
-                PlayerPostClaimBorderEvent borderEvent = new PlayerPostClaimBorderEvent(player, claimTo.parent, claimTo, loc, loc);
-                Bukkit.getPluginManager().callEvent(borderEvent);
-            }
-        }
-
+        GPFlags.getInstance().getPlayerListener().checkResize(world, claimFrom, claimTo);
         // Deal with claims
         FlagManager manager = GPFlags.getInstance().getFlagManager();
         Flag keepLoaded = manager.getRawClaimFlag(claimFrom, "KeepLoaded");

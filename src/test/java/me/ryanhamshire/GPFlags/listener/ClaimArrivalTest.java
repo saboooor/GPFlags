@@ -10,6 +10,9 @@ import me.ryanhamshire.GPFlags.util.MessagingUtil;
 import me.ryanhamshire.GriefPrevention.Claim;
 import me.ryanhamshire.GriefPrevention.DataStore;
 import me.ryanhamshire.GriefPrevention.GriefPrevention;
+import me.ryanhamshire.GriefPrevention.events.ClaimCreatedEvent;
+import me.ryanhamshire.GriefPrevention.events.ClaimModifiedEvent;
+import me.ryanhamshire.GriefPrevention.events.ClaimResizeEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Server;
@@ -260,5 +263,76 @@ class ClaimArrivalTest {
         assertEquals(List.of("enter 1"), commands);
         tick();
         assertEquals(List.of("enter 1", "exit 1", "enter 2"), commands);
+    }
+
+    @Test void bothResizeEventTypesNotifyEveryAffectedPlayer() {
+        var other = mock(Player.class);
+        UUID otherId = UUID.randomUUID();
+        when(other.getUniqueId()).thenReturn(otherId);
+        when(other.isOnline()).thenReturn(true);
+        when(other.getLocation()).thenReturn(second);
+        when(other.getName()).thenReturn("Friend");
+        bukkit.when(() -> Bukkit.getPlayer(otherId)).thenReturn(other);
+        when(world.getPlayers()).thenReturn(List.of(player, other));
+        when(one.getGreaterBoundaryCorner()).thenReturn(first);
+        when(one.contains(first, false, false)).thenReturn(true);
+        when(two.contains(second, false, false)).thenReturn(true);
+        when(claims.getClaimAt(eq(first), eq(false), any())).thenReturn(null);
+        current = first;
+        new ClaimResizeListener().onClaimResize(new ClaimResizeEvent(one, two, player));
+        assertTrue(commands.isEmpty());
+        tick();
+        assertEquals(List.of("exit 1", "enter 2"), commands);
+        commands.clear();
+        new ClaimModifiedListener().onClaimResize(new ClaimModifiedEvent(one, two, player));
+        assertTrue(commands.isEmpty());
+        tick();
+        assertEquals(List.of("exit 1", "enter 2"), commands);
+    }
+
+    @Test void creatingAClaimDoesNotActivateDisabledDefaults() {
+        var definition = spy(new FlagDef_EnterCommand(flags, plugin));
+        assertTrue(flags.setFlag(FlagManager.DEFAULT_FLAG_ID, definition, false, player).isSuccess());
+        when(one.getLesserBoundaryCorner()).thenReturn(first);
+        new ClaimCreatedListener().onClaimCreate(new ClaimCreatedEvent(one, player));
+        verify(definition, never()).onFlagSet(eq(one), any());
+    }
+
+    @Test void newClaimsApplyActiveDefaultsUnlessAParentOverridesThem() {
+        var definition = spy(new FlagDef_EnterCommand(flags, plugin));
+        assertTrue(flags.setFlag(FlagManager.DEFAULT_FLAG_ID, definition, true, player, "default").isSuccess());
+        Claim created = mock(Claim.class);
+        when(created.getID()).thenReturn(3L);
+        when(created.getLesserBoundaryCorner()).thenReturn(first);
+        var listener = new ClaimCreatedListener();
+        listener.onClaimCreate(new ClaimCreatedEvent(created, player));
+        verify(definition).onFlagSet(created, "default");
+        clearInvocations(definition);
+        created.parent = one;
+        listener.onClaimCreate(new ClaimCreatedEvent(created, player));
+        verify(definition, never()).onFlagSet(eq(created), any());
+    }
+
+    @Test void aResizeWhoseChangesDoNotStickPublishesNoBoundary() {
+        current = first;
+        when(world.getPlayers()).thenReturn(List.of(player));
+        when(one.getGreaterBoundaryCorner()).thenReturn(first);
+        when(one.contains(first, false, false)).thenReturn(true);
+        new ClaimResizeListener().onClaimResize(new ClaimResizeEvent(one, two, player));
+        tick();
+        assertTrue(commands.isEmpty());
+    }
+
+    @Test void growingASubclaimUsesItsParentAsTheOrigin() {
+        current = second;
+        var original = mock(Claim.class);
+        when(original.getGreaterBoundaryCorner()).thenReturn(first);
+        original.parent = one;
+        two.parent = one;
+        when(world.getPlayers()).thenReturn(List.of(player));
+        when(two.contains(second, false, false)).thenReturn(true);
+        new ClaimResizeListener().onClaimResize(new ClaimResizeEvent(original, two, player));
+        tick();
+        assertEquals(List.of("exit 1", "enter 2"), commands);
     }
 }

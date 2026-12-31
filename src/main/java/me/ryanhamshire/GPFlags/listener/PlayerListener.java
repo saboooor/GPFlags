@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Vehicle;
@@ -80,6 +81,17 @@ public class PlayerListener implements Listener {
     public void shutdown() {
         stopped = true;
         pending.clear();
+    }
+
+    // Both GriefPrevention resize events fire before the new borders are committed.
+    void checkResize(World world, Claim before, Claim after) {
+        for (Player player : world.getPlayers()) {
+            Location location = Util.getInBoundsLocation(player);
+            boolean inside = before.contains(location, false, false);
+            if (inside != after.contains(location, false, false)) {
+                checkArrival(player, inside ? before : after.parent, location);
+            }
+        }
     }
 
     @EventHandler(ignoreCancelled = true)

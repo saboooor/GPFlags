@@ -11,6 +11,7 @@ import me.ryanhamshire.GriefPrevention.Claim;
 import me.ryanhamshire.GriefPrevention.DataStore;
 import me.ryanhamshire.GriefPrevention.GriefPrevention;
 import me.ryanhamshire.GriefPrevention.PlayerData;
+import me.ryanhamshire.GriefPrevention.events.TrustChangedEvent;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -321,6 +322,19 @@ class FlightManagerTest {
         tick();
         assertFalse(canFly);
         verifyNoInteractions(replacement);
+    }
+
+    @Test void clearingAllTrustRechecksPlayersInAffectedClaims() {
+        var change = mock(TrustChangedEvent.class);
+        when(change.getClaims()).thenReturn(List.of(claim));
+        var members = new FlagDef_OwnerMemberFly(flags, plugin);
+        edit(members, ClaimEdit.SET);
+        assertTrue(canFly);
+        flight.onTrustChanged(change);
+        when(claim.getOwnerID()).thenReturn(UUID.randomUUID());
+        when(claim.checkPermission(eq(player), any(), isNull())).thenReturn(() -> "Denied");
+        tick();
+        assertFalse(canFly);
     }
 
     @Test void shutdownInvalidatesPendingFlightChecks() {

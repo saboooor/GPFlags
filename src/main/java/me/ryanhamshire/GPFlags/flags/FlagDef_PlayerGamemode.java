@@ -4,10 +4,13 @@ import me.ryanhamshire.GPFlags.*;
 import me.ryanhamshire.GPFlags.util.MessagingUtil;
 import me.ryanhamshire.GPFlags.util.Util;
 import me.ryanhamshire.GriefPrevention.Claim;
+import me.ryanhamshire.GriefPrevention.events.TrustChangedEvent;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 
 import java.util.Locale;
 
@@ -20,6 +23,11 @@ public class FlagDef_PlayerGamemode extends PlayerEnvironmentFlagDefinition {
     @Override
     public FlagParameterType getParameterType() {
         return FlagParameterType.GAME_MODE;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onTrustChanged(TrustChangedEvent event) {
+        for (Claim claim : event.getClaims()) claimChanged(claim);
     }
 
     @Override

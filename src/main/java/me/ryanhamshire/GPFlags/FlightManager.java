@@ -40,19 +40,19 @@ public class FlightManager implements Listener {
     private static final HashSet<UUID> fallImmune = new HashSet<>();
     private static long generation;
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onClaimTransfer(ClaimTransferEvent event) {
         for (Player player : Util.getPlayersIn(event.getClaim())) {
             manageFlightLater(player, 1, null);
         }
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onTrustChanged(TrustChangedEvent event) {
         String identifier = event.getIdentifier();
 
         // If everyone, manage flight for everyone in affected claim(s)
-        if (identifier.equalsIgnoreCase("public") || identifier.equalsIgnoreCase("all")) {
+        if (identifier == null || identifier.equalsIgnoreCase("public") || identifier.equalsIgnoreCase("all")) {
             Collection<Claim> claims = event.getClaims();
             for (Claim claim : claims) {
                 for (Player player : Util.getPlayersIn(claim)) {

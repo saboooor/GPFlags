@@ -10,8 +10,11 @@ import me.ryanhamshire.GPFlags.flags.FlagDefinition;
 import me.ryanhamshire.GPFlags.listener.PlayerListener;
 import me.ryanhamshire.GPFlags.util.MessagingUtil;
 import me.ryanhamshire.GriefPrevention.Claim;
+import me.ryanhamshire.GriefPrevention.ClaimPermission;
 import me.ryanhamshire.GriefPrevention.DataStore;
 import me.ryanhamshire.GriefPrevention.GriefPrevention;
+import me.ryanhamshire.GriefPrevention.events.ClaimTransferEvent;
+import me.ryanhamshire.GriefPrevention.events.TrustChangedEvent;
 import org.bukkit.*;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -416,5 +419,58 @@ class PlayerEnvironmentTest {
         assertEquals(GameMode.CREATIVE, mode);
         move(outside, outside);
         assertEquals(GameMode.ADVENTURE, mode);
+    }
+
+    @Test void clearingDisabledOverridesOnTransferRestoresInheritanceForStationaryPlayers() throws Exception {
+        when(claims.getClaims()).thenReturn(List.of(one, two));
+        assertTrue(flags.setFlag(FlagManager.DEFAULT_FLAG_ID, clock, true, player, "noon").isSuccess());
+        assertTrue(flags.setFlag(FlagManager.DEFAULT_FLAG_ID, sky, true, player, "rain").isSuccess());
+        assertTrue(flags.setFlag(FlagManager.DEFAULT_FLAG_ID, modes, true, player, "creative").isSuccess());
+        edit(two, clock, ClaimEdit.DISABLE);
+        edit(two, sky, ClaimEdit.DISABLE);
+        edit(two, modes, ClaimEdit.DISABLE);
+        move(second, second);
+        expect(0, true, null);
+        assertEquals(GameMode.SURVIVAL, mode);
+        var transfer = new ClaimTransferEvent(two, UUID.randomUUID());
+        for (var definition : List.of(clock, sky, modes)) definition.onClaimTransfer(transfer);
+        flags.clearTransferredClaim(two, folder.resolve("flags.yml").toFile());
+        tick();
+        expect(6000, false, WeatherType.DOWNFALL);
+        assertEquals(GameMode.CREATIVE, mode);
+    }
+
+    @Test void ownerBypassTracksAChangeInOwnershipEvenWhenFlagsAreKept() {
+        when(one.getOwnerID()).thenReturn(id);
+        when(player.hasPermission("gpflags.bypass.PlayerGamemode.ownclaim")).thenReturn(true);
+        edit(one, modes, ClaimEdit.SET, "creative");
+        move(first, first);
+        assertEquals(GameMode.SURVIVAL, mode);
+        UUID newOwner = UUID.randomUUID();
+        modes.onClaimTransfer(new ClaimTransferEvent(one, newOwner));
+        when(one.getOwnerID()).thenReturn(newOwner);
+        tick();
+        assertEquals(GameMode.CREATIVE, mode);
+        modes.onClaimTransfer(new ClaimTransferEvent(one, id));
+        when(one.getOwnerID()).thenReturn(id);
+        tick();
+        assertEquals(GameMode.SURVIVAL, mode);
+    }
+
+    @Test void accessBypassTracksTrustChangesWithoutMovement() {
+        when(player.hasPermission("gpflags.bypass.PlayerGamemode.access")).thenReturn(true);
+        edit(one, modes, ClaimEdit.SET, "creative");
+        move(first, first);
+        assertEquals(GameMode.SURVIVAL, mode);
+        var trust = mock(TrustChangedEvent.class);
+        when(trust.getClaims()).thenReturn(List.of(one));
+        modes.onTrustChanged(trust);
+        when(one.checkPermission(player, ClaimPermission.Access, null)).thenReturn(() -> "Denied");
+        tick();
+        assertEquals(GameMode.CREATIVE, mode);
+        modes.onTrustChanged(trust);
+        when(one.checkPermission(player, ClaimPermission.Access, null)).thenReturn(null);
+        tick();
+        assertEquals(GameMode.SURVIVAL, mode);
     }
 }

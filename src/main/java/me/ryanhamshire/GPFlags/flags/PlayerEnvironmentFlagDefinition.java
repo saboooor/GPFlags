@@ -8,10 +8,12 @@ import me.ryanhamshire.GPFlags.event.PlayerPostClaimBorderEvent;
 import me.ryanhamshire.GPFlags.util.Util;
 import me.ryanhamshire.GriefPrevention.Claim;
 import me.ryanhamshire.GriefPrevention.GriefPrevention;
+import me.ryanhamshire.GriefPrevention.events.ClaimTransferEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.player.PlayerQuitEvent;
 
 import java.util.*;
@@ -88,9 +90,17 @@ public abstract class PlayerEnvironmentFlagDefinition extends PlayerMovementFlag
         claimChanged(claim);
     }
 
-    private void claimChanged(Claim claim) {
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onClaimTransfer(ClaimTransferEvent event) {
+        // Removing a disabled local override can reveal an inherited effect.
+        // Ownership can also change a bypass even if all flags were kept.
+        claimChanged(event.getClaim());
+    }
+
+    protected final void claimChanged(Claim claim) {
         if (stopped) return;
-        if (claim == null) refreshAll = true; // Removing a default flag.
+        // A new claim may receive its ID only after the creation event.
+        if (claim == null || claim.getID() == null) refreshAll = true;
         else edited.add(claim.getID());
         schedule();
     }

@@ -19,7 +19,7 @@ Separate commands with `;`. Spaces around each command and empty segments are ig
 
 ### Claim game modes
 
-`PlayerGamemode` uses the player's actual claim on the next tick after a move, teleport, respawn or flag edit. The standard `gpflags.bypass.PlayerGamemode` permission and the legacy `PlayerGamemode` permission both bypass this flag.
+`PlayerGamemode` uses the player's actual claim on the next tick after a move, teleport, respawn or flag edit. The standard `gpflags.bypass.PlayerGamemode` permission and the legacy `PlayerGamemode` permission both bypass this flag. Claim resizes, ownership transfers and trust changes also recheck the game mode of players who stay in place.
 
 Leaving a flagged claim restores the destination world's `Default Gamemode` in place. GPFlags also releases its changes on disconnect and shutdown. A matching mode the player already had, or a different mode set later by another plugin, stays untouched on exit. If another plugin cancels a change, GPFlags skips the success message and retries a refused restoration at the next boundary.
 
