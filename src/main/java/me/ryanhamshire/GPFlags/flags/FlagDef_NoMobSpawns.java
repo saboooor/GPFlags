@@ -14,7 +14,7 @@ public class FlagDef_NoMobSpawns extends FlagDefinition {
         super(manager, plugin);
     }
 
-    @EventHandler(priority = EventPriority.LOWEST)
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onEntitySpawn(CreatureSpawnEvent event) {
         EntityType type = event.getEntityType();
         if (type == EntityType.PLAYER || type == EntityType.ARMOR_STAND) return;
@@ -23,7 +23,7 @@ public class FlagDef_NoMobSpawns extends FlagDefinition {
         if (reason == SpawnReason.SLIME_SPLIT) return;
         if (reason == SpawnReason.COMMAND) return;
         WorldSettings settings = this.settingsManager.get(event.getEntity().getWorld());
-        if (settings.noMonsterSpawnIgnoreSpawners && Util.isSpawnerReason(reason)) return;
+        if (settings.noMobSpawnIgnoreSpawners && Util.isSpawnerReason(reason)) return;
 
         Flag flag = this.getFlagInstanceAtLocation(event.getLocation(), null);
         if (flag == null) return;
