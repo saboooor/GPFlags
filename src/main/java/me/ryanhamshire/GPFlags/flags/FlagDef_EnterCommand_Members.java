@@ -6,7 +6,6 @@ import me.ryanhamshire.GPFlags.GPFlags;
 import me.ryanhamshire.GPFlags.MessageSpecifier;
 import me.ryanhamshire.GPFlags.Messages;
 import me.ryanhamshire.GPFlags.SetFlagResult;
-import me.ryanhamshire.GPFlags.util.MessagingUtil;
 import me.ryanhamshire.GPFlags.util.Util;
 import me.ryanhamshire.GriefPrevention.Claim;
 import org.bukkit.Bukkit;
@@ -33,24 +32,13 @@ public class FlagDef_EnterCommand_Members extends PlayerMovementFlagDefinition {
         if (flagFrom != null && flagFrom.parameters.equals(flagTo.parameters)) return;
 
         if (player.hasPermission("gpflags.bypass.entercommand")) return;
-        if (!Util.canAccess(claimTo, player)) return;
+        if (claimTo == null || !Util.canAccess(claimTo, player)) return;
 
         executeFlagCommandsFromConsole(flagTo, player, claimTo);
     }
 
     public void executeFlagCommandsFromConsole(Flag flag, Player player, @Nullable Claim claim) {
-        String commandLinesString = flag.parameters.replace("%name%", player.getName()).replace("%uuid%", player.getUniqueId().toString());
-        if (claim != null) {
-            String ownerName = claim.getOwnerName();
-            if (ownerName != null) {
-                commandLinesString = commandLinesString.replace("%owner%", ownerName);
-            }
-        }
-        String[] commandLines = commandLinesString.split(";");
-        for (String commandLine : commandLines) {
-            MessagingUtil.logFlagCommands("Entrance command: " + commandLine);
-            Bukkit.getServer().dispatchCommand(Bukkit.getServer().getConsoleSender(), commandLine);
-        }
+        ClaimCommands.dispatch(flag, player, claim, Bukkit.getServer().getConsoleSender(), "Entrance command: ");
     }
 
     @Override

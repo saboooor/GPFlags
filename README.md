@@ -8,6 +8,12 @@ Back up the world, GriefPrevention data, and `plugins/GPFlags` together before c
 - Flags provided by unavailable integrations are preserved when saving. Known flag records accept the legacy scalar format or the `params` and `value` fields.
 - In each world's settings, `Clear Flags On Transfer Claim` defaults to false. The older `Reset Flags On Transfer Claim` is read when the current key is absent. Enabling this clears the transferred claim's local flags on an ownership change, including stored integration flags.
 
+### Claim commands
+
+`EnterPlayerCommand` and `ExitPlayerCommand` run as the moving player, with that player's permissions. `EnterCommand`, `ExitCommand` and their owner and member variants run as the console. The owner check uses the player's UUID. Entry checks membership in the destination claim and exit checks membership in the source claim.
+
+Separate commands with `;`. Spaces around each command and empty segments are ignored. The placeholders `%owner%`, `%name%` and `%uuid%` use the relevant claim owner and the moving player's name and UUID.
+
 ### Claim game modes
 
 `PlayerGamemode` uses the player's actual claim on the next tick after a move, teleport, respawn or flag edit. The standard `gpflags.bypass.PlayerGamemode` permission and the legacy `PlayerGamemode` permission both bypass this flag.

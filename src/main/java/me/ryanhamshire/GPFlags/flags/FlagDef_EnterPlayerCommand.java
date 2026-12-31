@@ -6,9 +6,7 @@ import me.ryanhamshire.GPFlags.GPFlags;
 import me.ryanhamshire.GPFlags.MessageSpecifier;
 import me.ryanhamshire.GPFlags.Messages;
 import me.ryanhamshire.GPFlags.SetFlagResult;
-import me.ryanhamshire.GPFlags.util.MessagingUtil;
 import me.ryanhamshire.GriefPrevention.Claim;
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -36,18 +34,7 @@ public class FlagDef_EnterPlayerCommand extends PlayerMovementFlagDefinition {
     }
 
     public void executeFlagCommands(Flag flag, Player player, Claim claim) {
-        String commandLinesString = flag.parameters.replace("%name%", player.getName()).replace("%uuid%", player.getUniqueId().toString());
-        if (claim != null) {
-            String ownerName = claim.getOwnerName();
-            if (ownerName != null) {
-                commandLinesString = commandLinesString.replace("%owner%", ownerName);
-            }
-        }
-        String[] commandLines = commandLinesString.split(";");
-        for (String commandLine : commandLines) {
-            MessagingUtil.logFlagCommands("Entrance command: " + commandLine);
-            Bukkit.getServer().dispatchCommand(Bukkit.getServer().getConsoleSender(), commandLine);
-        }
+        ClaimCommands.dispatch(flag, player, claim, player, "Entrance command: ");
     }
 
     @Override

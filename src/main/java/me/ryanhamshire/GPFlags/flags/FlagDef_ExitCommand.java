@@ -1,7 +1,6 @@
 package me.ryanhamshire.GPFlags.flags;
 
 import me.ryanhamshire.GPFlags.*;
-import me.ryanhamshire.GPFlags.util.MessagingUtil;
 import me.ryanhamshire.GriefPrevention.Claim;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -33,18 +32,7 @@ public class FlagDef_ExitCommand extends PlayerMovementFlagDefinition {
     }
 
     public void executeFlagCommandsFromConsole(Flag flag, Player player, Claim claim) {
-        String commandLinesString = flag.parameters.replace("%name%", player.getName()).replace("%uuid%", player.getUniqueId().toString());
-        if (claim != null) {
-            String ownerName = claim.getOwnerName();
-            if (ownerName != null) {
-                commandLinesString = commandLinesString.replace("%owner%", ownerName);
-            }
-        }
-        String[] commandLines = commandLinesString.split(";");
-        for (String commandLine : commandLines) {
-            MessagingUtil.logFlagCommands("Exit command: " + commandLine);
-            Bukkit.getServer().dispatchCommand(Bukkit.getServer().getConsoleSender(), commandLine);
-        }
+        ClaimCommands.dispatch(flag, player, claim, Bukkit.getServer().getConsoleSender(), "Exit command: ");
     }
 
 
