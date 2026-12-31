@@ -1,7 +1,9 @@
 package me.ryanhamshire.GPFlags.listener;
 
-import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -16,6 +18,7 @@ import org.bukkit.event.player.PlayerBedEnterEvent;
 import org.bukkit.event.player.PlayerBedLeaveEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.vehicle.VehicleEnterEvent;
@@ -31,10 +34,53 @@ import me.ryanhamshire.GriefPrevention.DataStore;
 import me.ryanhamshire.GriefPrevention.GriefPrevention;
 import me.ryanhamshire.GriefPrevention.events.ClaimDeletedEvent;
 
-/**
- * Purpose is
- */
 public class PlayerListener implements Listener {
+    private static final class Departure {
+        final Player player;
+        final Claim claim;
+        final Location location;
+
+        Departure(Player player, Claim claim, Location location) {
+            this.player = player;
+            this.claim = claim;
+            this.location = location == null ? null : location.clone();
+        }
+    }
+
+    private final Map<UUID, Departure> pending = new HashMap<>();
+    private boolean stopped;
+
+    // Bukkit can still cancel or redirect a move after the synchronous access checks.
+    // Several moves in the same tick share the first origin and the final destination.
+    void checkArrival(Player player, Claim fromClaim, Location from) {
+        if (stopped) return;
+        UUID id = player.getUniqueId();
+        Departure before = pending.get(id);
+        if (before != null && before.player == player && from != null) return;
+        Departure departure = new Departure(player, fromClaim, from);
+        pending.put(id, departure);
+        Bukkit.getScheduler().runTaskLater(GPFlags.getInstance(), () -> {
+            if (!pending.remove(id, departure) || !player.isOnline() || Bukkit.getPlayer(id) != player) return;
+            Location to = Util.getInBoundsLocation(player);
+            Claim claim = GriefPrevention.instance.dataStore.getClaimAt(to, false, null);
+            if (departure.location != null && departure.location.getWorld() == to.getWorld()
+                    && departure.claim == claim) return;
+            Bukkit.getPluginManager().callEvent(PlayerPostClaimBorderEvent.arrived(
+                    player, departure.claim, claim, departure.location, to));
+        }, 1L);
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        Player player = event.getPlayer();
+        Departure departure = pending.get(player.getUniqueId());
+        if (departure != null && departure.player == player) pending.remove(player.getUniqueId());
+    }
+
+    public void shutdown() {
+        stopped = true;
+        pending.clear();
+    }
 
     @EventHandler(ignoreCancelled = true)
     private void onMove(PlayerMoveEvent event) {
@@ -57,13 +103,17 @@ public class PlayerListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    private void onTeleport(PlayerTeleportEvent event) {
+    void onTeleport(PlayerTeleportEvent event) {
         Location locTo = event.getTo();
         Location locFrom = event.getFrom();
         Player player = event.getPlayer();
         Set<Player> group = Util.getMovementGroup(player);
         if (flagsPreventMovement(locTo, locFrom, group)) {
             event.setCancelled(true);
+        } else if (!pending.containsKey(player.getUniqueId())) {
+            // Even a short teleport within a claim may be redirected out of it.
+            Location from = Util.getInBoundsLocation(locFrom);
+            checkArrival(player, GriefPrevention.instance.dataStore.getClaimAt(from, false, null), from);
         }
     }
 
@@ -104,7 +154,7 @@ public class PlayerListener implements Listener {
         FlightManager.managePlayerFlight(player, null, player.getLocation());
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     private void onEnterBed(PlayerBedEnterEvent event) {
         Player player = event.getPlayer();
         Location from = player.getLocation();
@@ -114,11 +164,12 @@ public class PlayerListener implements Listener {
         }
     }
 
-    @EventHandler
-    private void onLeaveBed(PlayerBedLeaveEvent event) {
+    @EventHandler(ignoreCancelled = true)
+    void onLeaveBed(PlayerBedLeaveEvent event) {
         Player player = event.getPlayer();
-        Location from = player.getLocation();
+        Location from = player.getLocation().clone();
         Bukkit.getScheduler().runTaskLater(GPFlags.getInstance(), () -> {
+            if (stopped || !player.isOnline() || Bukkit.getPlayer(player.getUniqueId()) != player) return;
             Location to = player.getLocation();
             if (flagsPreventMovement(to, from, player)) {
                 player.teleport(from.add(0, 1, 0));
@@ -130,32 +181,18 @@ public class PlayerListener implements Listener {
     private void onClaimDelete(ClaimDeletedEvent event) {
         Claim claim = event.getClaim();
         for (Player player : Util.getPlayersIn(claim)) {
-            Location location = player.getLocation();
-            PlayerPostClaimBorderEvent borderEvent = new PlayerPostClaimBorderEvent(player, claim, claim.parent, location, location);
-            Bukkit.getPluginManager().callEvent(borderEvent);
+            checkArrival(player, claim, Util.getInBoundsLocation(player));
         }
     }
 
     @EventHandler
-    private void onLogin(PlayerJoinEvent event) {
-        Player player = event.getPlayer();
-        Location spawn = player.getLocation();
-        DataStore dataStore = GriefPrevention.instance.dataStore;
-        Claim cachedClaim = dataStore.getPlayerData(player.getUniqueId()).lastClaim;
-        Claim claim = dataStore.getClaimAt(spawn, false, cachedClaim);
-        PlayerPostClaimBorderEvent borderEvent = new PlayerPostClaimBorderEvent(event.getPlayer(), null, claim, null, spawn);
-        Bukkit.getPluginManager().callEvent(borderEvent);
+    void onLogin(PlayerJoinEvent event) {
+        checkArrival(event.getPlayer(), null, null);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
-    private void onRespawn(PlayerRespawnEvent event) {
-        Player player = event.getPlayer();
-        Location spawn = event.getRespawnLocation();
-        DataStore dataStore = GriefPrevention.instance.dataStore;
-        Claim cachedClaim = dataStore.getPlayerData(player.getUniqueId()).lastClaim;
-        Claim claim = dataStore.getClaimAt(spawn, false, cachedClaim);
-        PlayerPostClaimBorderEvent borderEvent = new PlayerPostClaimBorderEvent(event.getPlayer(), null, claim, null, spawn);
-        Bukkit.getPluginManager().callEvent(borderEvent);
+    void onRespawn(PlayerRespawnEvent event) {
+        checkArrival(event.getPlayer(), null, null);
     }
 
     public static boolean flagsPreventMovement(Location to, Location from, Player player) {
@@ -164,7 +201,7 @@ public class PlayerListener implements Listener {
 
     /**
      * Takes in a movement and calls PreClaimBorderEvent if needed.
-     * If the event was allowed, will call PostClaimBorderEvent
+     * If allowed, confirm the actual border crossing on the next tick.
      * @param locTo
      * @param locFrom
      * @param players
@@ -196,17 +233,15 @@ public class PlayerListener implements Listener {
         }
 
         // validate that the entire manifest is allowed to move to the location
-        ArrayList<PlayerPreClaimBorderEvent> events = new ArrayList<>();
         for (Player passenger : players) {
             PlayerPreClaimBorderEvent event = new PlayerPreClaimBorderEvent(passenger, claimFrom, claimTo, locFromAdj, locToAdj);
             Bukkit.getPluginManager().callEvent(event);
             if (event.isCancelled()) return true;
-            events.add(event);
         }
 
-        // Now that we know everyone is allowed entry, lets call PlayerPostClaimBorderEvent
-        for (PlayerPreClaimBorderEvent event : events) {
-            Bukkit.getPluginManager().callEvent(new PlayerPostClaimBorderEvent(event));
+        PlayerListener listener = GPFlags.getInstance().getPlayerListener();
+        for (Player passenger : players) {
+            listener.checkArrival(passenger, claimFrom, locFromAdj);
         }
         return false;
     }

@@ -76,6 +76,7 @@ class PlayerEnvironmentTest {
         settings.create("home").worldGamemodeDefault = "survival";
         settings.create("other").worldGamemodeDefault = "adventure";
         when(plugin.getWorldSettingsManager()).thenReturn(settings);
+        when(plugin.getPlayerListener()).thenReturn(new PlayerListener());
         when(player.getGameMode()).thenAnswer(call -> mode);
         when(player.getWorld()).thenAnswer(call -> current.getWorld());
         when(player.isOnGround()).thenReturn(true);
@@ -390,6 +391,7 @@ class PlayerEnvironmentTest {
         assertFalse(PlayerListener.flagsPreventMovement(second, first, player));
         var quit = mock(PlayerQuitEvent.class);
         when(quit.getPlayer()).thenReturn(player);
+        plugin.getPlayerListener().onQuit(quit);
         modes.onQuit(quit);
         tick();
         assertEquals(GameMode.SURVIVAL, mode);

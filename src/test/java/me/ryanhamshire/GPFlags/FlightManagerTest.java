@@ -82,6 +82,7 @@ class FlightManagerTest {
         }
         when(player.getUniqueId()).thenReturn(id);
         when(plugin.isEnabled()).thenReturn(true);
+        when(plugin.getPlayerListener()).thenReturn(new PlayerListener());
         when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
         when(player.isOnline()).thenReturn(true);
         when(player.getLocation()).thenAnswer(call -> current);

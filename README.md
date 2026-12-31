@@ -10,6 +10,8 @@ Back up the world, GriefPrevention data, and `plugins/GPFlags` together before c
 
 ### Claim commands
 
+GPFlags checks access immediately for each passenger. It sends border messages and runs entry and exit commands on the next tick, using the actual destination. Multiple moves in one tick count as a single crossing from the original claim to the final one. A canceled move or a round trip in that tick runs no border commands.
+
 `EnterPlayerCommand` and `ExitPlayerCommand` run as the moving player, with that player's permissions. `EnterCommand`, `ExitCommand` and their owner and member variants run as the console. The owner check uses the player's UUID. Entry checks membership in the destination claim and exit checks membership in the source claim.
 
 Separate commands with `;`. Spaces around each command and empty segments are ignored. The placeholders `%owner%`, `%name%` and `%uuid%` use the relevant claim owner and the moving player's name and UUID.

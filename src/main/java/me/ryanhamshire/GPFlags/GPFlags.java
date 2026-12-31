@@ -95,6 +95,7 @@ public class GPFlags extends JavaPlugin {
     }
 
     public void onDisable() {
+        if (playerListener != null) playerListener.shutdown();
         FlightManager.shutdown();
         for (FlagDefinition def : flagManager.getFlagDefinitions()) {
             if (def instanceof PlayerEnvironmentFlagDefinition) ((PlayerEnvironmentFlagDefinition) def).shutdown();
@@ -151,6 +152,10 @@ public class GPFlags extends JavaPlugin {
      */
     public FlagManager getFlagManager() {
         return this.flagManager;
+    }
+
+    public PlayerListener getPlayerListener() {
+        return playerListener;
     }
 
     /**

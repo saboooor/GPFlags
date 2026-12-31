@@ -57,7 +57,13 @@ public abstract class PlayerEnvironmentFlagDefinition extends PlayerMovementFlag
     @EventHandler
     public void onPostMove(PlayerPostClaimBorderEvent event) {
         // A respawn can have no origin and no destination flag, yet still need cleanup.
-        refreshLater(event.getPlayer());
+        Player player = event.getPlayer();
+        if (event.isConfirmed()) {
+            moving.remove(player.getUniqueId());
+            refresh(player, true, Collections.emptySet());
+        } else {
+            refreshLater(player);
+        }
     }
 
     @Override

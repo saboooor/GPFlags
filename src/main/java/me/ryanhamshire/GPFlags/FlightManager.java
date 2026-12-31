@@ -82,7 +82,9 @@ public class FlightManager implements Listener {
 
     @EventHandler
     public void onEnterNewClaim(PlayerPostClaimBorderEvent event) {
-        manageFlightLater(event.getPlayer(), 1, null);
+        Player player = event.getPlayer();
+        if (event.isConfirmed()) managePlayerFlight(player, null, player.getLocation());
+        else manageFlightLater(player, 1, null);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

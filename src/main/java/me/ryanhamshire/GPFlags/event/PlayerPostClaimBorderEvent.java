@@ -8,17 +8,23 @@ import org.bukkit.event.player.PlayerEvent;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Called when a player enters/exits a claim
- * Calls onChangeClaim on every movement flag
+ * Called when a player enters or exits a claim. Movement is reported once
+ * the player has arrived. A claim edit can also move a boundary over a player.
  */
 public class PlayerPostClaimBorderEvent extends PlayerEvent {
 
     private static HandlerList handlerList = new HandlerList();
     private Claim claimFrom, claimTo;
     private Location locFrom, locTo;
+    private final boolean confirmed;
 
     public PlayerPostClaimBorderEvent(Player who, Claim claimFrom, Claim claimTo, Location from, Location to) {
+        this(who, claimFrom, claimTo, from, to, false);
+    }
+
+    private PlayerPostClaimBorderEvent(Player who, Claim claimFrom, Claim claimTo, Location from, Location to, boolean confirmed) {
         super(who);
+        this.confirmed = confirmed;
         this.claimFrom = claimFrom;
         this.claimTo = claimTo;
         this.locFrom = from;
@@ -26,11 +32,17 @@ public class PlayerPostClaimBorderEvent extends PlayerEvent {
     }
 
     public PlayerPostClaimBorderEvent(PlayerPreClaimBorderEvent playerPreClaimBorderEvent) {
-        super(playerPreClaimBorderEvent.getPlayer());
-        this.claimFrom = playerPreClaimBorderEvent.getClaimFrom();
-        this.claimTo = playerPreClaimBorderEvent.getClaimTo();
-        this.locFrom = playerPreClaimBorderEvent.getLocFrom();
-        this.locTo = playerPreClaimBorderEvent.getLocTo();
+        this(playerPreClaimBorderEvent.getPlayer(), playerPreClaimBorderEvent.getClaimFrom(),
+                playerPreClaimBorderEvent.getClaimTo(), playerPreClaimBorderEvent.getLocFrom(), playerPreClaimBorderEvent.getLocTo());
+    }
+
+    public static PlayerPostClaimBorderEvent arrived(Player player, Claim claimFrom, Claim claimTo, Location from, Location to) {
+        return new PlayerPostClaimBorderEvent(player, claimFrom, claimTo, from, to, true);
+    }
+
+    /** True when the destination was resolved from the player's location on the following tick. */
+    public boolean isConfirmed() {
+        return confirmed;
     }
 
     /**
