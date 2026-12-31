@@ -11,6 +11,7 @@ import me.ryanhamshire.GriefPrevention.Claim;
 import me.ryanhamshire.GriefPrevention.GriefPrevention;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import me.ryanhamshire.GPFlags.util.AtomicFiles;
 
@@ -244,47 +245,22 @@ public class GPFlagsConfig {
         LOG_ENTER_EXIT_COMMANDS = config.getBoolean("Settings.Log Enter/Exit Messages To Console", true);
         config.set("Settings.Log Enter/Exit Messages To Console", LOG_ENTER_EXIT_COMMANDS);
 
-        for (String worldName : worldNames) {
-            WorldSettings settings = manager.create(worldName);
-
-            settings.worldGamemodeDefault = config.getString("World Flags." + worldName + ".Default Gamemode", "survival");
-            String worldGMDefault = settings.worldGamemodeDefault;
-            if (!worldGMDefault.equalsIgnoreCase("survival") && !worldGMDefault.equalsIgnoreCase("creative") &&
-                    !worldGMDefault.equalsIgnoreCase("adventure") && !worldGMDefault.equalsIgnoreCase("spectator")) {
-                settings.worldGamemodeDefault = "survival";
+        ConfigurationSection worlds = config.getConfigurationSection("World Flags");
+        if (worlds == null) worlds = config.createSection("World Flags");
+        // A world may load long after the plugin. Read saved rules up front,
+        // including dotted names, but only write defaults for loaded worlds.
+        HashSet<String> loaded = new HashSet<>(worldNames);
+        for (String name : worlds.getKeys(true)) {
+            if (!loaded.contains(name) && worlds.isConfigurationSection(name)) {
+                manager.create(name).read(worlds.getConfigurationSection(name));
             }
-            config.set("World Flags." + worldName + ".Default Gamemode", settings.worldGamemodeDefault);
-
-            settings.pvpRequiresClaimFlag = config.getBoolean("World Flags." + worldName + ".PvP Only In PvP-Flagged Claims", false);
-            config.set("World Flags." + worldName + ".PvP Only In PvP-Flagged Claims", settings.pvpRequiresClaimFlag);
-
-            settings.pvpDeniedMessage = config.getString("World Flags." + worldName + ".Message To Send When PvP Is Denied",
-                    "Player vs. player combat is restricted to designated areas.");
-            config.set("World Flags." + worldName + ".Message To Send When PvP Is Denied", settings.pvpDeniedMessage);
-
-            settings.pvpEnterClaimMessageEnabled = config.getBoolean("World Flags." + worldName + ".Send Message On Enter PvP Enabled Claim", false);
-            config.set("World Flags." + worldName + ".Send Message On Enter PvP Enabled Claim", settings.pvpEnterClaimMessageEnabled);
-
-            settings.pvpEnterClaimMessage = config.getString("World Flags." + worldName + ".Message",
-                    "PvP is enabled in this claim, be careful");
-            config.set("World Flags." + worldName + ".Message", settings.pvpEnterClaimMessage);
-
-            settings.pvpExitClaimMessageEnabled = config.getBoolean("World Flags." + worldName + ".Send Message On Exit PvP Enabled Claim", false);
-            config.set("World Flags." + worldName + ".Send Message On Exit PvP Enabled Claim", settings.pvpExitClaimMessageEnabled);
-
-            settings.pvpExitClaimMessage = config.getString("World Flags." + worldName + ".ExitMessage", "PvP is disabled in this area, you are now safe");
-            config.set("World Flags." + worldName + ".ExitMessage", settings.pvpExitClaimMessage);
-
-            settings.noMonsterSpawnIgnoreSpawners = config.getBoolean("World Flags." + worldName + ".NoMonsterSpawn Flag Ignores Spawners and Eggs", true);
-            config.set("World Flags." + worldName + ".NoMonsterSpawn Flag Ignores Spawners and Eggs", settings.noMonsterSpawnIgnoreSpawners);
-
-            settings.noMobSpawnIgnoreSpawners = config.getBoolean("World Flags." + worldName + ".NoMobSpawn Flag Ignores Spawners and Eggs", true);
-            config.set("World Flags." + worldName + ".NoMobSpawn Flag Ignores Spawners and Eggs", settings.noMobSpawnIgnoreSpawners);
-
-            String clearKey = "World Flags." + worldName + ".Clear Flags On Transfer Claim";
-            String oldKey = "World Flags." + worldName + ".Reset Flags On Transfer Claim";
-            settings.clearFlagsOnTransferClaim = config.getBoolean(clearKey, config.getBoolean(oldKey, false));
-            config.set(clearKey, settings.clearFlagsOnTransferClaim);
+        }
+        for (String name : worldNames) {
+            WorldSettings settings = manager.create(name);
+            ConfigurationSection section = worlds.getConfigurationSection(name);
+            if (section == null) section = worlds.createSection(name);
+            else settings.read(section);
+            settings.write(section);
         }
     }
 }

@@ -76,19 +76,16 @@ public class FlagDef_AllowPvP extends PlayerMovementFlagDefinition {
 
     @Override
     public void onChangeClaim(@NotNull Player player, Location lastLocation, @NotNull Location to, Claim claimFrom, Claim claimTo, @Nullable Flag flagFrom, @Nullable Flag flagTo) {
-        // Check if we need to send a message
-        WorldSettings settings = this.settingsManager.get(player.getWorld());
-        if (!settings.pvpRequiresClaimFlag) return;
-        if (!settings.pvpEnterClaimMessageEnabled) return;
-
-        // Entering a PVP zone
-        if (flagTo != null && flagFrom == null) {
-            MessagingUtil.sendMessage(player, TextMode.Warn + settings.pvpEnterClaimMessage);
-            return;
-        }
-        // Leaving a PVP zone
-        if (flagTo == null && flagFrom != null) {
-            MessagingUtil.sendMessage(player, TextMode.Success + settings.pvpExitClaimMessage);
+        WorldSettings destination = settingsManager.get(to.getWorld());
+        // An unflagged area in an unrestricted world does not guarantee safety.
+        if (!destination.pvpRequiresClaimFlag) return;
+        if (flagTo != null && flagFrom == null && destination.pvpEnterClaimMessageEnabled) {
+            MessagingUtil.sendMessage(player, TextMode.Warn + destination.pvpEnterClaimMessage);
+        } else if (flagTo == null && flagFrom != null && lastLocation != null) {
+            WorldSettings source = settingsManager.get(lastLocation.getWorld());
+            if (source.pvpRequiresClaimFlag && source.pvpExitClaimMessageEnabled) {
+                MessagingUtil.sendMessage(player, TextMode.Success + source.pvpExitClaimMessage);
+            }
         }
     }
 

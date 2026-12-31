@@ -7,6 +7,7 @@ Back up the world, GriefPrevention data, and `plugins/GPFlags` together before c
 - A failed flag load keeps the previous flags in memory and pauses edits. Check the log, repair `flags.yml`, and run `/gpflags reload`. A missing or blank file is valid on first use. To intentionally reset a populated file during reload, write an empty YAML mapping (`{}`).
 - Flags provided by unavailable integrations are preserved when saving. Known flag records accept the legacy scalar format or the `params` and `value` fields.
 - In each world's settings, `Clear Flags On Transfer Claim` defaults to false. The older `Reset Flags On Transfer Claim` is read when the current key is absent. Enabling this clears the transferred claim's local flags on an ownership change, including stored integration flags.
+- GPFlags reads saved settings for worlds that load after startup. Only loaded worlds get missing defaults written to the config. In worlds with `PvP Only In PvP-Flagged Claims` enabled, the entry and exit message switches work independently. Leaving a PvP claim for a world without that restriction skips the safety message.
 
 ### Claim commands
 
