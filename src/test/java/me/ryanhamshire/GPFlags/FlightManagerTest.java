@@ -6,6 +6,7 @@ import me.ryanhamshire.GPFlags.event.PlayerPreClaimBorderEvent;
 import me.ryanhamshire.GPFlags.flags.*;
 import me.ryanhamshire.GPFlags.listener.PlayerListener;
 import me.ryanhamshire.GPFlags.util.MessagingUtil;
+import me.ryanhamshire.GPFlags.util.Util;
 import me.ryanhamshire.GriefPrevention.Claim;
 import me.ryanhamshire.GriefPrevention.DataStore;
 import me.ryanhamshire.GriefPrevention.GriefPrevention;
@@ -14,7 +15,11 @@ import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.scheduler.BukkitScheduler;
 import org.junit.jupiter.api.*;
@@ -76,6 +81,7 @@ class FlightManagerTest {
             when(world.getBlockAt(any(Location.class))).thenReturn(ground);
         }
         when(player.getUniqueId()).thenReturn(id);
+        when(plugin.isEnabled()).thenReturn(true);
         when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
         when(player.isOnline()).thenReturn(true);
         when(player.getLocation()).thenAnswer(call -> current);
@@ -289,5 +295,139 @@ class FlightManagerTest {
         FlightManager.shutdown();
         assertTrue(canFly);
         verify(player, never()).setFlying(false);
+    }
+
+    @Test void returningToSurvivalInAnOwnerClaimGrantsFlightWithoutMoving() {
+        when(player.getGameMode()).thenReturn(GameMode.CREATIVE);
+        edit(ownerFly, ClaimEdit.SET);
+        var change = mock(PlayerGameModeChangeEvent.class);
+        when(change.getPlayer()).thenReturn(player);
+        when(change.getNewGameMode()).thenReturn(GameMode.SURVIVAL);
+        flight.onGameModeChange(change);
+        when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
+        tick();
+        FlightManager.refreshGrants();
+        assertTrue(canFly);
+    }
+
+    @Test void staleFlightTaskCannotManageAnEarlierSession() {
+        current = outside;
+        edit(ownerFly, ClaimEdit.SET);
+        FlightManager.manageFlightLater(player, 1, outside);
+        current = inside;
+        Player replacement = mock(Player.class);
+        bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(replacement);
+        tick();
+        assertFalse(canFly);
+        verifyNoInteractions(replacement);
+    }
+
+    @Test void shutdownInvalidatesPendingFlightChecks() {
+        current = outside;
+        edit(ownerFly, ClaimEdit.SET);
+        FlightManager.manageFlightLater(player, 1, outside);
+        current = inside;
+        FlightManager.shutdown();
+        tick();
+        assertFalse(canFly);
+    }
+
+    EntityDamageEvent fall() {
+        var damage = mock(EntityDamageEvent.class);
+        when(damage.getCause()).thenReturn(EntityDamageEvent.DamageCause.FALL);
+        when(damage.getEntity()).thenReturn(player);
+        flight.onFall(damage);
+        return damage;
+    }
+
+    @Test void safeLandingConsumesProtectionEvenWhenNoFallDamageEventOccurs() {
+        current = inside.clone().add(0, 20, 0);
+        FlightManager.considerForFallImmunity(player);
+        current = inside;
+        when(player.isOnGround()).thenReturn(true);
+        FlightManager.refreshGrants();
+        verify(fall(), never()).setCancelled(true);
+    }
+
+    @Test void landingInWaterDoesNotProtectAnUnrelatedLaterFall() {
+        current = inside.clone().add(0, 20, 0);
+        FlightManager.considerForFallImmunity(player);
+        when(player.isInWater()).thenReturn(true);
+        FlightManager.refreshGrants();
+        verify(fall(), never()).setCancelled(true);
+    }
+
+    @Test void respawnAndWorldSwitchDiscardPreviousProtection() {
+        current = inside.clone().add(0, 20, 0);
+        FlightManager.considerForFallImmunity(player);
+        var respawn = mock(PlayerRespawnEvent.class);
+        when(respawn.getPlayer()).thenReturn(player);
+        flight.onRespawn(respawn);
+        verify(fall(), never()).setCancelled(true);
+        FlightManager.considerForFallImmunity(player);
+        var worldChange = mock(PlayerChangedWorldEvent.class);
+        when(worldChange.getPlayer()).thenReturn(player);
+        flight.onWorldChange(worldChange);
+        verify(fall(), never()).setCancelled(true);
+    }
+
+    @Test void protectionCoversOnlyTheFirstFallAfterLosingFlight() {
+        edit(ownerFly, ClaimEdit.SET);
+        current = outside.clone().add(0, 20, 0);
+        FlightManager.refreshGrants();
+        assertFalse(canFly);
+        FlightManager.refreshGrants();
+        verify(fall()).setCancelled(true);
+        verify(fall(), never()).setCancelled(true);
+    }
+
+    @Test void claimingAtOrAboveTheBuildLimitUsesTheHighestValidBlock() {
+        for (int y : new int[]{320, 10000}) {
+            var location = new Location(home, 5, y, 7);
+            assertEquals(319, Util.getInBoundsLocation(location).getBlockY());
+            assertEquals(y, location.getBlockY());
+        }
+    }
+
+    @Test void notificationFailureCannotPreventFlightRelease() {
+        edit(ownerFly, ClaimEdit.SET);
+        current = outside;
+        messages.when(() -> MessagingUtil.sendMessage(player, TextMode.Err, Messages.CantFlyHere))
+                .thenThrow(new IllegalStateException("Message delivery failed"));
+        FlightManager.refreshGrants();
+        assertFalse(canFly);
+    }
+
+    @Test void flightAboveTheBuildLimitDoesNotReadInvalidBlocks() {
+        current = new Location(home, 5, 10000, 7);
+        Location top = new Location(home, 5, 319, 7);
+        when(claims.getClaimAt(eq(top), eq(false), any())).thenReturn(claim);
+        when(home.getBlockAt(current)).thenThrow(new IllegalArgumentException("Out of bounds"));
+        edit(ownerFly, ClaimEdit.SET);
+        FlightManager.managePlayerFlight(player, null, current);
+        assertTrue(canFly);
+        verify(player).setFlying(true);
+        current = new Location(other, 5, 10000, 7);
+        when(other.getBlockAt(current)).thenThrow(new IllegalArgumentException("Out of bounds"));
+        FlightManager.refreshGrants();
+        verify(fall()).setCancelled(true);
+    }
+
+    @Test void floorScanStartsInsideWorldAndStopsAtMinimumHeight() {
+        var high = mock(Block.class);
+        var top = mock(Block.class);
+        var bottom = mock(Block.class);
+        var air = mock(Material.class);
+        when(high.getWorld()).thenReturn(home);
+        when(high.getY()).thenReturn(10000);
+        when(home.getMinHeight()).thenReturn(318);
+        when(home.getBlockAt(0, 319, 0)).thenReturn(top);
+        when(top.getWorld()).thenReturn(home);
+        when(top.getY()).thenReturn(319);
+        when(top.getType()).thenReturn(air);
+        when(top.getRelative(BlockFace.DOWN)).thenReturn(bottom);
+        when(bottom.getY()).thenReturn(318);
+        assertSame(bottom, FlightManager.getFloor(high));
+        verify(bottom, never()).getRelative(BlockFace.DOWN);
     }
 }

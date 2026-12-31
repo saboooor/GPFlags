@@ -154,10 +154,12 @@ public class Util {
         // If we're below max height, mock location can be the same
         World world = loc.getWorld();
         int maxHeight = getMaxHeight(world);
-        if (loc.getBlockY() <= maxHeight) return loc;
+        if (loc.getBlockY() < maxHeight) return loc;
 
-        // If we're above max height, make a new mock location
-        return new Location(loc.getWorld(), loc.getX(), maxHeight, loc.getZ());
+        // Bukkit's maximum height is exclusive.
+        Location inBounds = loc.clone();
+        inBounds.setY(maxHeight - 1);
+        return inBounds;
     }
 
     public static Location getInBoundsLocation(Player p) {

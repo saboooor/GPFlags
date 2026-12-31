@@ -17,9 +17,13 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerToggleFlightEvent;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -27,12 +31,14 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.UUID;
+import java.util.logging.Level;
 
 public class FlightManager implements Listener {
     // The old flag may already be gone when a change is committed. Track only
     // flight we actually switched on, never another plugin's existing grant.
     private static final HashSet<UUID> granted = new HashSet<>();
     private static final HashSet<UUID> fallImmune = new HashSet<>();
+    private static long generation;
 
     @EventHandler
     public void onClaimTransfer(ClaimTransferEvent event) {
@@ -79,8 +85,24 @@ public class FlightManager implements Listener {
         manageFlightLater(event.getPlayer(), 1, null);
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    void onGameModeChange(PlayerGameModeChangeEvent event) {
+        // Bukkit applies the new flight abilities after firing this event.
+        manageFlightLater(event.getPlayer(), 1, null);
+    }
+
     @EventHandler
-    private void onFall(EntityDamageEvent event) {
+    void onRespawn(PlayerRespawnEvent event) {
+        fallImmune.remove(event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler
+    void onWorldChange(PlayerChangedWorldEvent event) {
+        fallImmune.remove(event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler
+    void onFall(EntityDamageEvent event) {
         if (event.getCause() != EntityDamageEvent.DamageCause.FALL || !(event.getEntity() instanceof Player)) return;
         if (fallImmune.remove(event.getEntity().getUniqueId())) event.setCancelled(true);
     }
@@ -100,6 +122,7 @@ public class FlightManager implements Listener {
     }
 
     static void shutdown() {
+        generation++;
         for (UUID id : new HashSet<>(granted)) {
             Player player = Bukkit.getPlayer(id);
             if (player != null) release(player);
@@ -111,6 +134,12 @@ public class FlightManager implements Listener {
     // Changes to effective permissions or inherited flags can happen without
     // a movement or trust event. Only revisit players with a live grant.
     static void refreshGrants() {
+        // A safe landing (including water) never emits a fall damage event.
+        fallImmune.removeIf(id -> {
+            Player player = Bukkit.getPlayer(id);
+            return player == null || !player.isOnline() || player.isOnGround() || player.isInWater()
+                    || player.isFlying() || player.isGliding();
+        });
         if (granted.isEmpty()) return;
         for (UUID id : new HashSet<>(granted)) {
             Player player = Bukkit.getPlayer(id);
@@ -118,7 +147,11 @@ public class FlightManager implements Listener {
                 granted.remove(id);
                 continue;
             }
-            managePlayerFlight(player, null, player.getLocation());
+            try {
+                managePlayerFlight(player, null, player.getLocation());
+            } catch (RuntimeException error) {
+                Bukkit.getLogger().log(Level.WARNING, "Could not refresh flight for " + id, error);
+            }
         }
     }
 
@@ -128,8 +161,12 @@ public class FlightManager implements Listener {
      * @param oldLocation retained for compatibility with existing callers
      */
     public static void manageFlightLater(@NotNull Player player, int ticks, @Nullable Location oldLocation) {
-        Bukkit.getScheduler().runTaskLater(GPFlags.getInstance(), () -> {
-            if (player.isOnline()) managePlayerFlight(player, null, player.getLocation());
+        GPFlags plugin = GPFlags.getInstance();
+        if (plugin == null || !plugin.isEnabled()) return;
+        long scheduled = generation;
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (scheduled != generation || !player.isOnline() || Bukkit.getPlayer(player.getUniqueId()) != player) return;
+            managePlayerFlight(player, null, player.getLocation());
         }, ticks);
     }
 
@@ -188,15 +225,18 @@ public class FlightManager implements Listener {
 
     private static void turnOffFlight(@NotNull Player player) {
         if (!player.getAllowFlight()) return;
-        MessagingUtil.sendMessage(player, TextMode.Err, Messages.CantFlyHere);
         player.setFlying(false);
         player.setAllowFlight(false);
         considerForFallImmunity(player);
+        MessagingUtil.sendMessage(player, TextMode.Err, Messages.CantFlyHere);
     }
 
     public static void considerForFallImmunity(Player player) {
+        if (player.isOnGround() || player.isInWater()) return;
         Location location = player.getLocation();
-        Block floor = getFloor(location.getBlock());
+        // Only the first four blocks matter. A player may be far above the build limit.
+        Block start = Util.getInBoundsLocation(location).getBlock();
+        Block floor = getFloor(start, Math.max(Util.getMinHeight(location), location.getBlockY() - 4));
         if (location.getY() - floor.getY() >= 4) {
             fallImmune.add(player.getUniqueId());
         }
@@ -208,12 +248,18 @@ public class FlightManager implements Listener {
      * @return The landing block
      */
     public static Block getFloor(Block block) {
-        Material material = block.getType();
-        if (material.isSolid()) return block;
-        if (material == Material.WATER) return block;
-        Location location = block.getLocation();
-        if (location.getBlockY() <= Util.getMinHeight(location)) return block;
-        return getFloor(block.getRelative(BlockFace.DOWN));
+        int max = Util.getMaxHeight(block.getWorld());
+        if (block.getY() >= max) block = block.getWorld().getBlockAt(block.getX(), max - 1, block.getZ());
+        return getFloor(block, Util.getMinHeight(block.getWorld()));
+    }
+
+    private static Block getFloor(Block block, int minY) {
+        while (block.getY() > minY) {
+            Material material = block.getType();
+            if (material.isSolid() || material == Material.WATER) break;
+            block = block.getRelative(BlockFace.DOWN);
+        }
+        return block;
     }
 
     private static void turnOnFlight(Player player) {
@@ -221,12 +267,15 @@ public class FlightManager implements Listener {
         player.setAllowFlight(true);
         granted.add(player.getUniqueId());
         fallImmune.remove(player.getUniqueId());
-        MessagingUtil.sendMessage(player, TextMode.Success, Messages.EnterFlightEnabled);
-        if (player.isGliding()) return;
-        Material below = player.getLocation().getBlock().getRelative(BlockFace.DOWN).getType();
-        if (below == Material.AIR) {
-            player.setFlying(true);
+        if (!player.isGliding()) {
+            Location location = player.getLocation();
+            int y = location.getBlockY();
+            if (y > Util.getMaxHeight(location.getWorld()) || (y > Util.getMinHeight(location)
+                    && location.clone().subtract(0, 1, 0).getBlock().getType().isAir())) {
+                player.setFlying(true);
+            }
         }
+        MessagingUtil.sendMessage(player, TextMode.Success, Messages.EnterFlightEnabled);
     }
 
     private static boolean gpfManagesFlight(Player player) {

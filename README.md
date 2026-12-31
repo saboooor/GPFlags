@@ -22,6 +22,8 @@ GPFlags tracks flight it enables during the current session. Leaving the area, d
 
 Flight already enabled by another plugin stays available in unrestricted areas. Explicit `NoFlight` restrictions still apply. Bukkit exposes a single flight switch, so a second plugin enabling flight after GPFlags has already enabled it cannot be detected separately.
 
+Changing game modes rechecks local flight rules on the next tick. A player who loses flight high above the ground gets protection for the immediate fall. The once-per-second check clears unused protection after a safe landing, entering water or resuming flight. Respawning, changing worlds and disconnecting also clear it.
+
 ### ChangeBiome
 
 Changes, resizes and restores share a server-thread queue. A tick validates one snapshot or works on at most one chunk. Minecraft stores biomes in 4 × 4 × 4 cells. A cell touching a claim boundary can also cover blocks outside it. Overlapping edits from neighboring claims or external editors cannot be separated within that cell.
