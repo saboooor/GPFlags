@@ -3,6 +3,7 @@ package me.ryanhamshire.GPFlags;
 import me.ryanhamshire.GPFlags.FlagManager.ClaimEdit;
 import me.ryanhamshire.GPFlags.event.PlayerPostClaimBorderEvent;
 import me.ryanhamshire.GPFlags.event.PlayerPreClaimBorderEvent;
+import me.ryanhamshire.GPFlags.flags.FlagDef_PlayerGamemode;
 import me.ryanhamshire.GPFlags.flags.FlagDef_PlayerTime;
 import me.ryanhamshire.GPFlags.flags.FlagDef_PlayerWeather;
 import me.ryanhamshire.GPFlags.flags.FlagDefinition;
@@ -13,6 +14,7 @@ import me.ryanhamshire.GriefPrevention.DataStore;
 import me.ryanhamshire.GriefPrevention.GriefPrevention;
 import org.bukkit.*;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.scheduler.BukkitScheduler;
 import org.junit.jupiter.api.*;
@@ -51,6 +53,9 @@ class PlayerEnvironmentTest {
     FlagManager flags;
     FlagDef_PlayerTime clock;
     FlagDef_PlayerWeather sky;
+    FlagDef_PlayerGamemode modes;
+    GameMode mode = GameMode.SURVIVAL;
+    final WorldSettingsManager settings = new WorldSettingsManager();
 
     @BeforeEach void setup() {
         previous = GriefPrevention.instance;
@@ -61,12 +66,20 @@ class PlayerEnvironmentTest {
         when(claims.getClaimAt(eq(second), eq(false), any())).thenReturn(two);
         when(claims.getClaim(1L)).thenReturn(one);
         when(claims.getClaim(2L)).thenReturn(two);
+        when(claims.getPlayerData(id)).thenReturn(mock(me.ryanhamshire.GriefPrevention.PlayerData.class));
         when(one.getID()).thenReturn(1L);
         when(two.getID()).thenReturn(2L);
         when(home.getName()).thenReturn("home");
         when(other.getName()).thenReturn("other");
         when(home.getMaxHeight()).thenReturn(320);
         when(other.getMaxHeight()).thenReturn(320);
+        settings.create("home").worldGamemodeDefault = "survival";
+        settings.create("other").worldGamemodeDefault = "adventure";
+        when(plugin.getWorldSettingsManager()).thenReturn(settings);
+        when(player.getGameMode()).thenAnswer(call -> mode);
+        when(player.getWorld()).thenAnswer(call -> current.getWorld());
+        when(player.isOnGround()).thenReturn(true);
+        doAnswer(call -> { mode = call.getArgument(0); return null; }).when(player).setGameMode(any());
         when(player.getUniqueId()).thenReturn(id);
         when(player.isOnline()).thenReturn(true);
         when(player.getLocation()).thenAnswer(call -> current);
@@ -102,12 +115,15 @@ class PlayerEnvironmentTest {
         when(plugin.getFlagManager()).thenReturn(flags);
         clock = new FlagDef_PlayerTime(flags, plugin);
         sky = new FlagDef_PlayerWeather(flags, plugin);
+        modes = new FlagDef_PlayerGamemode(flags, plugin);
         flags.registerFlagDefinition(clock);
         flags.registerFlagDefinition(sky);
+        flags.registerFlagDefinition(modes);
         doAnswer(call -> {
             PlayerPostClaimBorderEvent event = call.getArgument(0);
             clock.onPostMove(event);
             sky.onPostMove(event);
+            modes.onPostMove(event);
             return null;
         }).when(events).callEvent(any(PlayerPostClaimBorderEvent.class));
         edit(one, clock, ClaimEdit.SET, "day");
@@ -252,5 +268,151 @@ class PlayerEnvironmentTest {
         when(player.isOnline()).thenReturn(false);
         tick();
         expect(0, true, null);
+    }
+
+    @Test void canceledTeleportCannotGrantCreativeMode() {
+        edit(one, modes, ClaimEdit.SET, "creative");
+        tick();
+        move(first, outside);
+        assertEquals(GameMode.SURVIVAL, mode);
+        verify(player, never()).setGameMode(any());
+    }
+
+    @Test void redirectedTeleportOnlyAppliesTheModeOfTheFinalClaim() {
+        edit(one, modes, ClaimEdit.SET, "creative");
+        edit(two, modes, ClaimEdit.SET, "spectator");
+        tick();
+        move(first, second);
+        assertEquals(GameMode.SPECTATOR, mode);
+        verify(player, never()).setGameMode(GameMode.CREATIVE);
+    }
+
+    @Test void leavingRestoresTheDestinationWorldDefaultWithoutMovingThePlayer() {
+        edit(one, modes, ClaimEdit.SET, "creative");
+        tick();
+        move(first, first);
+        assertEquals(GameMode.CREATIVE, mode);
+        move(outside, outside);
+        assertEquals(GameMode.ADVENTURE, mode);
+        verify(player, never()).teleport(any(Location.class));
+    }
+
+    @Test void activeGamemodeFollowsStationaryEditsAndInheritedOverrides() {
+        two.parent = one;
+        move(second, second);
+        edit(one, modes, ClaimEdit.SET, "creative");
+        tick();
+        assertEquals(GameMode.CREATIVE, mode);
+        edit(two, modes, ClaimEdit.DISABLE);
+        tick();
+        assertEquals(GameMode.SURVIVAL, mode);
+        edit(two, modes, ClaimEdit.UNSET);
+        tick();
+        assertEquals(GameMode.CREATIVE, mode);
+        edit(one, modes, ClaimEdit.UNSET);
+        tick();
+        assertEquals(GameMode.SURVIVAL, mode);
+    }
+
+    @Test void gamemodeBypassUsesTheSamePermissionPrefixAsOtherFlags() {
+        when(player.hasPermission("gpflags.bypass.PlayerGamemode")).thenReturn(true);
+        edit(one, modes, ClaimEdit.SET, "creative");
+        tick();
+        move(first, first);
+        assertEquals(GameMode.SURVIVAL, mode);
+        verify(player, never()).setGameMode(any());
+    }
+
+    @Test void refusedModeChangeDoesNotAnnounceSuccess() {
+        edit(one, modes, ClaimEdit.SET, "creative");
+        tick();
+        doNothing().when(player).setGameMode(any());
+        move(first, first);
+        verify(player).setGameMode(GameMode.CREATIVE);
+        messages.verify(() -> MessagingUtil.sendMessage(player, TextMode.Warn, Messages.PlayerGamemode, "creative"), never());
+    }
+
+    @Test void refusedRestorationCanBeRetriedAtTheNextBoundary() {
+        edit(one, modes, ClaimEdit.SET, "creative");
+        move(first, first);
+        doNothing().when(player).setGameMode(GameMode.ADVENTURE);
+        move(outside, outside);
+        assertEquals(GameMode.CREATIVE, mode);
+        messages.verify(() -> MessagingUtil.sendMessage(player, TextMode.Warn, Messages.PlayerGamemode, "adventure"), never());
+        move(second, second);
+        assertEquals(GameMode.SURVIVAL, mode);
+    }
+
+    @Test void unrelatedAndSupersedingGameModesSurviveExit() {
+        mode = GameMode.CREATIVE;
+        edit(one, modes, ClaimEdit.SET, "creative");
+        move(first, first);
+        move(outside, outside);
+        assertEquals(GameMode.CREATIVE, mode);
+        mode = GameMode.SURVIVAL;
+        move(first, first);
+        assertEquals(GameMode.CREATIVE, mode);
+        mode = GameMode.SPECTATOR;
+        move(outside, outside);
+        assertEquals(GameMode.SPECTATOR, mode);
+    }
+
+    @Test void removingTheModeDuringReloadUsesTheNewWorldDefault() throws Exception {
+        edit(one, modes, ClaimEdit.SET, "creative");
+        move(first, first);
+        var next = new WorldSettingsManager();
+        next.create("home").worldGamemodeDefault = "adventure";
+        modes.updateSettings(next);
+        assertTrue(flags.load("{}").isEmpty());
+        tick();
+        assertEquals(GameMode.ADVENTURE, mode);
+    }
+
+    @Test void modeChangeTeleportIsStillCheckedTheFollowingTick() {
+        edit(one, modes, ClaimEdit.SET, "creative");
+        doAnswer(call -> {
+            mode = call.getArgument(0);
+            if (mode == GameMode.CREATIVE) {
+                events.callEvent(new PlayerPostClaimBorderEvent(player, one, null, first, outside));
+                current = outside;
+            }
+            return null;
+        }).when(player).setGameMode(any());
+        move(first, first);
+        assertEquals(GameMode.CREATIVE, mode);
+        tick();
+        assertEquals(GameMode.ADVENTURE, mode);
+    }
+
+    @Test void quitRestoresWithoutChatAndDropsQueuedMoves() {
+        edit(one, modes, ClaimEdit.SET, "creative");
+        move(first, first);
+        assertFalse(PlayerListener.flagsPreventMovement(second, first, player));
+        var quit = mock(PlayerQuitEvent.class);
+        when(quit.getPlayer()).thenReturn(player);
+        modes.onQuit(quit);
+        tick();
+        assertEquals(GameMode.SURVIVAL, mode);
+        messages.verify(() -> MessagingUtil.sendMessage(player, TextMode.Warn, Messages.PlayerGamemode, "survival"), never());
+    }
+
+    @Test void shutdownRestoresAndDiscardsPendingEdits() {
+        edit(one, modes, ClaimEdit.SET, "spectator");
+        move(first, first);
+        edit(one, modes, ClaimEdit.SET, "creative");
+        modes.shutdown();
+        tick();
+        assertEquals(GameMode.SURVIVAL, mode);
+        verify(player, never()).setGameMode(GameMode.CREATIVE);
+    }
+
+    @Test void failedStatusMessageDoesNotLeaveAnUntrackedMode() {
+        edit(one, modes, ClaimEdit.SET, "creative");
+        messages.when(() -> MessagingUtil.sendMessage(player, TextMode.Warn, Messages.PlayerGamemode, "creative"))
+                .thenThrow(new IllegalStateException("Message delivery failed"));
+        move(first, first);
+        assertEquals(GameMode.CREATIVE, mode);
+        move(outside, outside);
+        assertEquals(GameMode.ADVENTURE, mode);
     }
 }

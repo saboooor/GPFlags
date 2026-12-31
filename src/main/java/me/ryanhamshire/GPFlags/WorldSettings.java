@@ -8,7 +8,7 @@ public class WorldSettings {
     public String pvpEnterClaimMessage = null;
     public boolean pvpExitClaimMessageEnabled = false;
     public String pvpExitClaimMessage = null;
-    public String worldGamemodeDefault = null;
+    public String worldGamemodeDefault = "survival";
     public boolean noMonsterSpawnIgnoreSpawners = false;
     public boolean noMobSpawnIgnoreSpawners = false;
     public boolean clearFlagsOnTransferClaim = false;

@@ -8,6 +8,12 @@ Back up the world, GriefPrevention data, and `plugins/GPFlags` together before c
 - Flags provided by unavailable integrations are preserved when saving. Known flag records accept the legacy scalar format or the `params` and `value` fields.
 - In each world's settings, `Clear Flags On Transfer Claim` defaults to false. The older `Reset Flags On Transfer Claim` is read when the current key is absent. Enabling this clears the transferred claim's local flags on an ownership change, including stored integration flags.
 
+### Claim game modes
+
+`PlayerGamemode` uses the player's actual claim on the next tick after a move, teleport, respawn or flag edit. The standard `gpflags.bypass.PlayerGamemode` permission and the legacy `PlayerGamemode` permission both bypass this flag.
+
+Leaving a flagged claim restores the destination world's `Default Gamemode` in place. GPFlags also releases its changes on disconnect and shutdown. A matching mode the player already had, or a different mode set later by another plugin, stays untouched on exit. If another plugin cancels a change, GPFlags skips the success message and retries a refused restoration at the next boundary.
+
 ### Claim flight
 
 GPFlags checks flight at the player's actual destination on the next tick. Teleports between worlds still cross a boundary when the coordinates match. A canceled or redirected teleport cannot grant flight at the abandoned destination.

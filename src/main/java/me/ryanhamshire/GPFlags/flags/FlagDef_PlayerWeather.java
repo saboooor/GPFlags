@@ -11,8 +11,6 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.function.Consumer;
-
 public class FlagDef_PlayerWeather extends PlayerEnvironmentFlagDefinition {
 
     public FlagDef_PlayerWeather(FlagManager manager, GPFlags plugin) {
@@ -36,9 +34,13 @@ public class FlagDef_PlayerWeather extends PlayerEnvironmentFlagDefinition {
     }
 
     @Override
-    protected Consumer<Player> capture(Player player) {
+    protected Restoration capture(Player player) {
         WeatherType previous = player.getPlayerWeather();
-        return previous == null ? Player::resetPlayerWeather : p -> p.setPlayerWeather(previous);
+        return (target, endingSession) -> {
+            if (previous == null) target.resetPlayerWeather();
+            else target.setPlayerWeather(previous);
+            return true;
+        };
     }
 
     @Override

@@ -1,20 +1,17 @@
 package me.ryanhamshire.GPFlags.flags;
 
-
 import me.ryanhamshire.GPFlags.*;
 import me.ryanhamshire.GPFlags.util.MessagingUtil;
 import me.ryanhamshire.GPFlags.util.Util;
 import me.ryanhamshire.GriefPrevention.Claim;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
-import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.event.Listener;
-import org.jetbrains.annotations.Nullable;
 
-public class FlagDef_PlayerGamemode extends PlayerMovementFlagDefinition implements Listener {
+import java.util.Locale;
+
+public class FlagDef_PlayerGamemode extends PlayerEnvironmentFlagDefinition {
 
     public FlagDef_PlayerGamemode(FlagManager manager, GPFlags plugin) {
         super(manager, plugin);
@@ -26,35 +23,47 @@ public class FlagDef_PlayerGamemode extends PlayerMovementFlagDefinition impleme
     }
 
     @Override
-    public void onChangeClaim(Player player, Location lastLocation, Location to, Claim claimFrom, Claim claimTo, @Nullable Flag flagFrom, @Nullable Flag flagTo) {
-        WorldSettings settings = this.settingsManager.get(player.getWorld());
+    protected Flag desiredFlag(Player player, Claim claim, Location location) {
+        Flag flag = super.desiredFlag(player, claim, location);
+        if (flag == null) return null;
+        // Keep the legacy PlayerGamemode permission as well as the standard bypass prefix.
+        if (Util.shouldBypass(player, claim, flag) || Util.shouldBypass(player, claim, getName())) return null;
+        return flag;
+    }
 
-        if (Util.shouldBypass(player, claimTo, this.getName())) return;
+    @Override
+    protected boolean matches(Player player, Flag flag) {
+        return player.getGameMode().name().equalsIgnoreCase(flag.parameters);
+    }
 
-        if (flagTo == null) { // moving from something to null
+    @Override
+    protected Restoration capture(Player player) {
+        // Resolve the default when leaving, since the destination may be in another world.
+        return (target, endingSession) -> {
+            String mode = settingsManager.get(target.getWorld()).worldGamemodeDefault;
+            changeGamemode(target, mode, !endingSession);
+            return target.getGameMode().name().equalsIgnoreCase(mode);
+        };
+    }
 
-            String defaultGamemode = settings.worldGamemodeDefault;
-            changeGamemode(player, defaultGamemode, true);
-
-            if (player.getGameMode() != GameMode.CREATIVE && player.getGameMode() != GameMode.SPECTATOR) {
-                Block block = player.getLocation().getBlock();
-                Block fallTo = FlightManager.getFloor(block.getRelative(BlockFace.DOWN));
-                player.teleport(fallTo.getRelative(BlockFace.UP).getLocation());
-            }
-            return;
-        }
-        // Moving from either null to something OR something to something
-        String newGamemode = flagTo.parameters;
-        String oldGamemode = player.getGameMode().toString();
-        if (newGamemode.equalsIgnoreCase(oldGamemode)) return;
-        changeGamemode(player, newGamemode, true);
+    @Override
+    protected void apply(Player player, Flag flag) {
+        changeGamemode(player, flag.parameters, true);
     }
 
     public void changeGamemode(Player player, String gamemode, boolean sendMessage) {
-        player.setGameMode(GameMode.valueOf(gamemode.toUpperCase()));
-        if (sendMessage) {
-            MessagingUtil.sendMessage(player, TextMode.Warn, Messages.PlayerGamemode, gamemode);
+        GameMode previous = player.getGameMode();
+        GameMode requested = GameMode.valueOf(gamemode.toUpperCase(Locale.ROOT));
+        if (previous == requested) return;
+        player.setGameMode(requested);
+        // PlayerGameModeChangeEvent can be cancelled or superseded by another plugin.
+        if (player.getGameMode() != requested || !sendMessage) return;
+        if ((previous == GameMode.CREATIVE || previous == GameMode.SPECTATOR)
+                && requested != GameMode.CREATIVE && requested != GameMode.SPECTATOR
+                && !player.isOnGround() && !player.getAllowFlight()) {
+            FlightManager.considerForFallImmunity(player);
         }
+        MessagingUtil.sendMessage(player, TextMode.Warn, Messages.PlayerGamemode, gamemode);
     }
 
     @Override

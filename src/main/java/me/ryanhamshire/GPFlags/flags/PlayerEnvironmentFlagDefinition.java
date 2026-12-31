@@ -15,15 +15,20 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.player.PlayerQuitEvent;
 
 import java.util.*;
-import java.util.function.Consumer;
+import java.util.logging.Level;
 
-/** A personal time or weather override, active only in the player's current claim. */
+/** Personal environment overrides, evaluated once the player has actually arrived. */
 public abstract class PlayerEnvironmentFlagDefinition extends PlayerMovementFlagDefinition {
+    @FunctionalInterface
+    protected interface Restoration {
+        boolean restore(Player player, boolean endingSession);
+    }
+
     private static class OverrideState {
         final Flag applied;
-        final Consumer<Player> restore;
+        final Restoration restore;
 
-        OverrideState(Flag applied, Consumer<Player> restore) {
+        OverrideState(Flag applied, Restoration restore) {
             this.applied = applied;
             this.restore = restore;
         }
@@ -34,13 +39,18 @@ public abstract class PlayerEnvironmentFlagDefinition extends PlayerMovementFlag
     private final Set<Long> edited = new HashSet<>();
     private boolean refreshAll;
     private boolean scheduled;
+    private boolean stopped;
 
     protected PlayerEnvironmentFlagDefinition(FlagManager manager, GPFlags plugin) {
         super(manager, plugin);
     }
 
+    protected Flag desiredFlag(Player player, Claim claim, Location location) {
+        return getEffectiveFlag(claim, location);
+    }
+
     protected abstract boolean matches(Player player, Flag flag);
-    protected abstract Consumer<Player> capture(Player player);
+    protected abstract Restoration capture(Player player);
     protected abstract void apply(Player player, Flag flag);
 
     @Override
@@ -57,6 +67,7 @@ public abstract class PlayerEnvironmentFlagDefinition extends PlayerMovementFlag
     }
 
     private void refreshLater(Player player) {
+        if (stopped) return;
         moving.add(player.getUniqueId());
         schedule();
     }
@@ -72,6 +83,7 @@ public abstract class PlayerEnvironmentFlagDefinition extends PlayerMovementFlag
     }
 
     private void claimChanged(Claim claim) {
+        if (stopped) return;
         if (claim == null) refreshAll = true; // Removing a default flag.
         else edited.add(claim.getID());
         schedule();
@@ -86,71 +98,98 @@ public abstract class PlayerEnvironmentFlagDefinition extends PlayerMovementFlag
 
     private void schedule() {
         // The enclosing move or teleport can still be redirected or canceled.
-        // Bulk edits and defaults can also trigger many callbacks in one tick.
         if (scheduled) return;
         scheduled = true;
-        Bukkit.getScheduler().runTaskLater(plugin, () -> refresh(), 1L);
+        Bukkit.getScheduler().runTaskLater(plugin, this::refresh, 1L);
     }
 
     private void refresh() {
+        if (stopped) return;
+        // Applying a game mode can synchronously trigger another move or claim edit.
+        // Leave those callbacks queued for the next tick rather than losing them here.
+        Set<UUID> arrivals = new HashSet<>(moving);
+        Set<Long> changes = new HashSet<>(edited);
+        boolean all = refreshAll;
+        moving.clear();
+        edited.clear();
+        refreshAll = scheduled = false;
+        if (all || !changes.isEmpty()) {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                refresh(player, all || arrivals.contains(player.getUniqueId()), changes);
+            }
+        } else {
+            for (UUID id : arrivals) {
+                Player player = Bukkit.getPlayer(id);
+                if (player != null) refresh(player, true, changes);
+            }
+        }
+    }
+
+    private void refresh(Player player, boolean force, Set<Long> changes) {
+        if (stopped || !player.isOnline()) return;
         try {
-            if (refreshAll || !edited.isEmpty()) {
-                for (Player player : Bukkit.getOnlinePlayers()) refresh(player);
-            } else {
-                for (UUID id : moving) {
-                    Player player = Bukkit.getPlayer(id);
-                    if (player != null) refresh(player);
+            UUID id = player.getUniqueId();
+            Location location = Util.getInBoundsLocation(player);
+            Claim claim = GriefPrevention.instance.dataStore.getClaimAt(location, false, null);
+            if (!force && (claim == null || (!changes.contains(claim.getID())
+                    && (claim.parent == null || !changes.contains(claim.parent.getID()))))) return;
+
+            Flag desired = desiredFlag(player, claim, location);
+            if (desired == null) {
+                release(player, false);
+            } else if (!matches(player, desired)) {
+                OverrideState before = active.get(id);
+                Restoration restore = before != null && matches(player, before.applied)
+                        ? before.restore : capture(player);
+                try {
+                    apply(player, desired);
+                } finally {
+                    // A notification can fail after the server has accepted the change.
+                    if (matches(player, desired)) {
+                        if (stopped || !player.isOnline()) restore.restore(player, true);
+                        else active.put(id, new OverrideState(desired, restore));
+                    }
                 }
             }
-        } finally {
-            moving.clear();
-            edited.clear();
-            refreshAll = scheduled = false;
+        } catch (RuntimeException error) {
+            Bukkit.getLogger().log(Level.WARNING, "Could not refresh " + getName() + " for " + player.getUniqueId(), error);
         }
     }
 
-    private void refresh(Player player) {
-        if (!player.isOnline()) return;
+    private void release(Player player, boolean endingSession) {
         UUID id = player.getUniqueId();
-        Location location = Util.getInBoundsLocation(player);
-        Claim claim = GriefPrevention.instance.dataStore.getClaimAt(location, false, null);
-        if (!refreshAll && !moving.contains(id) && !changed(claim) && !changed(claim == null ? null : claim.parent)) return;
-
-        Flag desired = getEffectiveFlag(claim, location);
-        if (desired == null) {
-            release(player);
-        } else if (!matches(player, desired)) {
-            OverrideState before = active.get(id);
-            Consumer<Player> restore = before != null && matches(player, before.applied)
-                    ? before.restore : capture(player);
-            apply(player, desired);
-            active.put(id, new OverrideState(desired, restore));
+        OverrideState state = active.get(id);
+        if (state == null) return;
+        if (!matches(player, state.applied) || state.restore.restore(player, endingSession)) {
+            active.remove(id, state);
         }
-    }
-
-    private boolean changed(Claim claim) {
-        return claim != null && edited.contains(claim.getID());
-    }
-
-    private void release(Player player) {
-        OverrideState state = active.remove(player.getUniqueId());
-        if (state != null && matches(player, state.applied)) state.restore.accept(player);
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        moving.remove(event.getPlayer().getUniqueId());
-        release(event.getPlayer());
+        Player player = event.getPlayer();
+        moving.remove(player.getUniqueId());
+        try {
+            release(player, true);
+        } finally {
+            active.remove(player.getUniqueId());
+        }
     }
 
     public void shutdown() {
+        stopped = true;
         for (UUID id : new HashSet<>(active.keySet())) {
             Player player = Bukkit.getPlayer(id);
-            if (player != null) release(player);
+            if (player == null) continue;
+            try {
+                release(player, true);
+            } catch (RuntimeException error) {
+                Bukkit.getLogger().log(Level.WARNING, "Could not restore " + getName() + " for " + id, error);
+            }
         }
         active.clear();
         moving.clear();
         edited.clear();
-        refreshAll = false;
+        refreshAll = scheduled = false;
     }
 }
