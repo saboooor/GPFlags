@@ -17,8 +17,6 @@ import org.bstats.charts.DrilldownPie;
 import org.bstats.charts.SimplePie;
 import org.bukkit.Bukkit;
 import org.bstats.bukkit.Metrics;
-import org.bukkit.entity.HumanEntity;
-import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import me.ryanhamshire.GPFlags.flags.FlagDef_ViewContainers;
@@ -102,10 +100,7 @@ public class GPFlags extends JavaPlugin {
         }
         FlagDefinition biome = flagManager.getFlagDefinitionByName("ChangeBiome");
         if (biome instanceof FlagDef_ChangeBiome) ((FlagDef_ChangeBiome) biome).stop();
-        FlagDef_ViewContainers.getViewingInventories().forEach(inv -> {
-            inv.setContents(new ItemStack[inv.getSize()]);
-            new ArrayList<>(inv.getViewers()).forEach(HumanEntity::closeInventory);
-        });
+        FlagDef_ViewContainers.closePreviews();
         flagsDataStore = null;
         instance = null;
         playerListener = null;
