@@ -19,6 +19,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerToggleFlightEvent;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -28,12 +29,15 @@ import java.util.HashSet;
 import java.util.UUID;
 
 public class FlightManager implements Listener {
-    private static final HashSet<Player> fallImmune = new HashSet<>();
+    // The old flag may already be gone when a change is committed. Track only
+    // flight we actually switched on, never another plugin's existing grant.
+    private static final HashSet<UUID> granted = new HashSet<>();
+    private static final HashSet<UUID> fallImmune = new HashSet<>();
 
     @EventHandler
     public void onClaimTransfer(ClaimTransferEvent event) {
         for (Player player : Util.getPlayersIn(event.getClaim())) {
-            manageFlightLater(player, 1, player.getLocation());
+            manageFlightLater(player, 1, null);
         }
     }
 
@@ -46,7 +50,7 @@ public class FlightManager implements Listener {
             Collection<Claim> claims = event.getClaims();
             for (Claim claim : claims) {
                 for (Player player : Util.getPlayersIn(claim)) {
-                    manageFlightLater(player, 1, player.getLocation());
+                    manageFlightLater(player, 1, null);
                 }
             }
             return;
@@ -57,7 +61,7 @@ public class FlightManager implements Listener {
             UUID uuid = UUID.fromString(identifier);
             Player player = Bukkit.getPlayer(uuid);
             if (player != null) {
-                manageFlightLater(player, 1, player.getLocation());
+                manageFlightLater(player, 1, null);
             }
             return;
         } catch (IllegalArgumentException ignored) {}
@@ -65,93 +69,89 @@ public class FlightManager implements Listener {
         // Otherwise, it's a permission
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.hasPermission(identifier)) {
-                manageFlightLater(player, 1, player.getLocation());
+                manageFlightLater(player, 1, null);
             }
         }
     }
 
     @EventHandler
     public void onEnterNewClaim(PlayerPostClaimBorderEvent event) {
-        // Get the status at their old location
-        Location locFrom = event.getLocFrom();
-        Location locTo = event.getLocTo();
-        Player player = event.getPlayer();
-        Claim fromClaim = event.getClaimFrom();
-        Claim toClaim = event.getClaimTo();
-        Boolean oldFlightAllowedStatus = gpfAllowsFlight(player, locFrom, fromClaim);
-
-        // A tick later, do a check on their new location and compare the two values
-        Bukkit.getScheduler().runTaskLater(GPFlags.getInstance(), () -> {
-            Boolean newFlightAllowedStatus = gpfAllowsFlight(player, locTo, toClaim);
-            managePlayerFlight(player, oldFlightAllowedStatus, newFlightAllowedStatus);
-        }, 1);
+        manageFlightLater(event.getPlayer(), 1, null);
     }
 
     @EventHandler
-    private void onFall(EntityDamageEvent e) {
-        if (!(e.getEntity() instanceof Player)) return;
-        Player p = ((Player) e.getEntity());
-        EntityDamageEvent.DamageCause cause = e.getCause();
-        if (cause != EntityDamageEvent.DamageCause.FALL) return;
-        if (!fallImmune.contains(p)) return;
-        e.setCancelled(true);
-        fallImmune.remove(p);
+    private void onFall(EntityDamageEvent event) {
+        if (event.getCause() != EntityDamageEvent.DamageCause.FALL || !(event.getEntity() instanceof Player)) return;
+        if (fallImmune.remove(event.getEntity().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        release(event.getPlayer());
+    }
+
+    private static void release(Player player) {
+        UUID id = player.getUniqueId();
+        fallImmune.remove(id);
+        if (granted.remove(id) && gpfManagesFlight(player) && player.getAllowFlight()) {
+            player.setFlying(false);
+            player.setAllowFlight(false);
+        }
+    }
+
+    static void shutdown() {
+        for (UUID id : new HashSet<>(granted)) {
+            Player player = Bukkit.getPlayer(id);
+            if (player != null) release(player);
+        }
+        granted.clear();
+        fallImmune.clear();
+    }
+
+    // Changes to effective permissions or inherited flags can happen without
+    // a movement or trust event. Only revisit players with a live grant.
+    static void refreshGrants() {
+        if (granted.isEmpty()) return;
+        for (UUID id : new HashSet<>(granted)) {
+            Player player = Bukkit.getPlayer(id);
+            if (player == null || !player.isOnline() || !player.getAllowFlight()) {
+                granted.remove(id);
+                continue;
+            }
+            managePlayerFlight(player, null, player.getLocation());
+        }
     }
 
     /**
-     * Runs a manage flight operation between the oldLocation now and the location that the player will be in ticks ticks
-     * @param player
-     * @param ticks Number of ticks to wait before calculating new flight allow status and managing flight.
-     * @param oldLocation If provided, will be able to avoid running a manage flight operation if the new status after ticks ticks is the same
+     * Recheck the actual destination after Bukkit finishes movement or a
+     * claim edit. A later listener can still redirect or cancel a teleport.
+     * @param oldLocation retained for compatibility with existing callers
      */
     public static void manageFlightLater(@NotNull Player player, int ticks, @Nullable Location oldLocation) {
-        if (oldLocation == null) {
-            Bukkit.getScheduler().runTaskLater(GPFlags.getInstance(), () -> {
-                managePlayerFlight(player, null, player.getLocation());
-            }, ticks);
-            return;
-        }
-        // if oldLocation is passed in, we want to calculate that value immediately
-        PlayerData playerData = GriefPrevention.instance.dataStore.getPlayerData(player.getUniqueId());
-        Claim oldClaim = GriefPrevention.instance.dataStore.getClaimAt(oldLocation, false, playerData.lastClaim);
-        Boolean oldFlightAllowedStatus = gpfAllowsFlight(player, oldLocation, oldClaim);
         Bukkit.getScheduler().runTaskLater(GPFlags.getInstance(), () -> {
-            Claim newClaim = GriefPrevention.instance.dataStore.getClaimAt(player.getLocation(), false, playerData.lastClaim);
-            Boolean newFlightAllowedStatus = gpfAllowsFlight(player, player.getLocation(), newClaim);
-            managePlayerFlight(player, oldFlightAllowedStatus, newFlightAllowedStatus);
+            if (player.isOnline()) managePlayerFlight(player, null, player.getLocation());
         }, ticks);
     }
 
     /**
-     * Compares the flight permission of the player at the two locations and manages flight if different
-     * @param player
-     * @param oldLocation
-     * @param newLocation
+     * Apply the current rule, releasing only GPFlags flight in unflagged land.
+     * @param oldLocation retained for compatibility with existing callers
      */
     public static void managePlayerFlight(@NotNull Player player, @Nullable Location oldLocation, @NotNull Location newLocation) {
+        Location location = Util.getInBoundsLocation(newLocation);
         PlayerData playerData = GriefPrevention.instance.dataStore.getPlayerData(player.getUniqueId());
-        Claim claim = GriefPrevention.instance.dataStore.getClaimAt(newLocation, false, playerData.lastClaim);
-
-        Boolean flightAllowedAtNewLocation = gpfAllowsFlight(player, newLocation, claim);
-        if (oldLocation == null) {
-            if (flightAllowedAtNewLocation == null) {
-                if (gpfManagesFlight(player)) {
-                    turnOffFlight(player);
-                }
-                return;
-            }
-            if (flightAllowedAtNewLocation) {
-                turnOnFlight(player);
-            } else {
-                turnOffFlight(player);
-            }
+        Claim claim = GriefPrevention.instance.dataStore.getClaimAt(location, false, playerData.lastClaim);
+        Boolean allowed = gpfAllowsFlight(player, location, claim);
+        if (Boolean.TRUE.equals(allowed)) {
+            turnOnFlight(player);
             return;
         }
-
-        Boolean flightAllowedAtOldLocation = gpfAllowsFlight(player, oldLocation, claim);
-        managePlayerFlight(player, flightAllowedAtOldLocation, flightAllowedAtNewLocation);
+        // Explicit NoFlight restrictions still apply to external grants.
+        boolean wasGranted = granted.remove(player.getUniqueId());
+        if (Boolean.FALSE.equals(allowed) || (wasGranted && gpfManagesFlight(player))) {
+            turnOffFlight(player);
+        }
     }
-
 
     /**
      * Checks if a flag is the reason that the player allows flight at a location
@@ -178,62 +178,12 @@ public class FlightManager implements Listener {
                 return true;
             }
         }
-        // we have no flight context set, so we need to compare the response for this method from both claims to determine if they should fly
         return null;
     }
 
-    /**
-     * If there's a difference in the two booleans, will set the player's flight to the new status
-     * @param player
-     * @param flightAllowedAtOldLocation Null means no flags to indicate
-     * @param flightAllowedAtNewLocation Null means no flags to indicate
-     */
-    private static void managePlayerFlight(@NotNull Player player, @Nullable Boolean flightAllowedAtOldLocation, @Nullable Boolean flightAllowedAtNewLocation) {
-        if (flightAllowedAtNewLocation == null) {
-            if (Boolean.TRUE.equals(flightAllowedAtOldLocation)) {
-                if (gpfManagesFlight(player)) {
-                    turnOffFlight(player);
-                }
-            }
-            return;
-        }
-        if (flightAllowedAtNewLocation == Boolean.TRUE) {
-            if (gpfManagesFlight(player)) {
-                turnOnFlight(player);
-            }
-            return;
-        }
-        if (flightAllowedAtNewLocation == Boolean.FALSE) {
-            turnOffFlight(player);
-        }
-    }
-
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     private void onFlyToggle(PlayerToggleFlightEvent event) {
-        if (event.isFlying()) return;
-        Player player = event.getPlayer();
-        Bukkit.getScheduler().runTaskLater(GPFlags.getInstance(), () -> {
-            Location location = player.getLocation();
-            Claim claim = GriefPrevention.instance.dataStore.getClaimAt(location, false, null);
-            boolean manageFlight = gpfManagesFlight(player);
-            if (!manageFlight) return;
-
-            if (FlagDef_OwnerMemberFly.letPlayerFly(player, location, claim)) {
-                turnOnFlight(player);
-                return;
-            }
-            if (FlagDef_OwnerFly.letPlayerFly(player, location, claim)) {
-                turnOnFlight(player);
-                return;
-            }
-            if (!FlagDef_NoFlight.letPlayerFly(player, location, claim)) {
-                return;
-            }
-            if (FlagDef_PermissionFly.letPlayerFly(player, location, claim)) {
-                turnOnFlight(player);
-                return;
-            }
-        }, 1);
+        if (!event.isFlying()) manageFlightLater(event.getPlayer(), 1, null);
     }
 
     private static void turnOffFlight(@NotNull Player player) {
@@ -248,7 +198,7 @@ public class FlightManager implements Listener {
         Location location = player.getLocation();
         Block floor = getFloor(location.getBlock());
         if (location.getY() - floor.getY() >= 4) {
-            fallImmune.add(player);
+            fallImmune.add(player.getUniqueId());
         }
     }
 
@@ -269,6 +219,8 @@ public class FlightManager implements Listener {
     private static void turnOnFlight(Player player) {
         if (player.getAllowFlight()) return;
         player.setAllowFlight(true);
+        granted.add(player.getUniqueId());
+        fallImmune.remove(player.getUniqueId());
         MessagingUtil.sendMessage(player, TextMode.Success, Messages.EnterFlightEnabled);
         if (player.isGliding()) return;
         Material below = player.getLocation().getBlock().getRelative(BlockFace.DOWN).getType();

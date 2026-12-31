@@ -2,7 +2,7 @@ package me.ryanhamshire.GPFlags;
 
 import me.ryanhamshire.GPFlags.util.MessagingUtil;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.configuration.file.YamlConfiguration;
+import me.ryanhamshire.GPFlags.util.AtomicFiles;
 
 import java.io.File;
 import java.io.IOException;
@@ -23,7 +23,7 @@ public class FlagsDataStore {
     final static String flagsErrorFilePath = dataLayerFolderPath + File.separator + "flagsError.yml";
 
     //in-memory cache for messages
-    private String[] messages;
+    private volatile String[] messages;
 
     public FlagsDataStore() {
         this.loadMessages();
@@ -31,7 +31,7 @@ public class FlagsDataStore {
 
     public void loadMessages() {
         Messages[] messageIDs = Messages.values();
-        this.messages = new String[Messages.values().length];
+        String[] next = new String[messageIDs.length];
 
         HashMap<String, CustomizableMessage> defaults = new HashMap<>();
 
@@ -39,6 +39,10 @@ public class FlagsDataStore {
         this.addDefault(defaults, Messages.NoCommandPermission, "You do not have permission to use command: <grey>/gpflags <aqua>{0}", "0:subcommand");
         this.addDefault(defaults, Messages.UnknownCommand, "Unknown Command: <grey>/gpflags <red>{0}", "0:subcommand");
         this.addDefault(defaults, Messages.PlayerOnlyCommand, "Player Only Command: <grey>/gpflags <red>{0}", "0:subcommand");
+        this.addDefault(defaults, Messages.FlagSaveFailed, "Could not save this flag. Check the server log.", null);
+        this.addDefault(defaults, Messages.InvalidBiome, "Unknown biome. Choose a biome registered on this server.", null);
+        this.addDefault(defaults, Messages.ChangeBiomeFailed, "Biome operation stopped. Check the server log before retrying.", null);
+        this.addDefault(defaults, Messages.FlagLoadFailed, "Changes paused. Check flags.yml and the server log, then run /gpflags reload.", null);
         this.addDefault(defaults, Messages.ReloadComplete, "Reloaded config settings, messages, and flags from disk.  If you've updated your GPFlags jar file, you MUST restart your server to activate the update.", null);
         this.addDefault(defaults, Messages.NoFlagsInThisClaim, "This claim doesn't have any flags.", null);
         this.addDefault(defaults, Messages.ThatFlagNotSet, "That flag isn't set here.", null);
@@ -353,6 +357,9 @@ public class FlagsDataStore {
                 null);
         this.addDefault(defaults, Messages.ProblemWithFlagSetup, "There was an issue in the flag params.", "0: Cost");
         this.addDefault(defaults, Messages.AlreadyHaveTrust, "You already have trust in this claim", null);
+        this.addDefault(defaults, Messages.PurchaseFailed, "Purchase declined. No trust was granted.", null);
+        this.addDefault(defaults, Messages.PurchaseRefunded, "Purchase canceled. Your payment was refunded.", null);
+        this.addDefault(defaults, Messages.PurchasePending, "Purchases for claim {0} are paused. Ask staff to check the last transaction before retrying.", "0: claim ID");
         this.addDefault(defaults, Messages.NotEnoughMoney, "You do not have enough money to buy that type of trust.", null);
         this.addDefault(defaults, Messages.CannotBuyTrustHere, "That type of trust can not be bought in this claim.", null);
         this.addDefault(defaults, Messages.BoughtTrust, "You have successfully bought that type of trust for ${0}.", "0: Cost");
@@ -405,14 +412,10 @@ public class FlagsDataStore {
 
         //load the config file
         File file = new File(messagesFilePath);
-        FileConfiguration config = YamlConfiguration.loadConfiguration(file);
+        FileConfiguration config = AtomicFiles.yaml(file.toPath());
 
         // read the config version for conversions
-        if (file.exists()) {
-            PRIOR_CONFIG_VERSION = config.getInt("Version (Don't change this)", 0);
-        } else {
-            PRIOR_CONFIG_VERSION = CONFIG_VERSION;
-        }
+        int previousVersion = file.exists() ? config.getInt("Version (Don't change this)", 0) : CONFIG_VERSION;
         config.set("Version (Don't change this)", CONFIG_VERSION);
 
         //for each message ID
@@ -426,11 +429,11 @@ public class FlagsDataStore {
             }
 
             //read the message from the file, use default if necessary
-            this.messages[messageID.ordinal()] = config.getString("Messages." + messageID.name() + ".Text", messageData.text);
-            if (PRIOR_CONFIG_VERSION < 1) {
-                this.messages[messageID.ordinal()] = MessagingUtil.reserialize(this.messages[messageID.ordinal()]);
+            next[messageID.ordinal()] = config.getString("Messages." + messageID.name() + ".Text", messageData.text);
+            if (previousVersion < 1) {
+                next[messageID.ordinal()] = MessagingUtil.reserialize(next[messageID.ordinal()]);
             }
-            config.set("Messages." + messageID.name() + ".Text", this.messages[messageID.ordinal()]);
+            config.set("Messages." + messageID.name() + ".Text", next[messageID.ordinal()]);
 
             if (messageData.notes != null) {
                 messageData.notes = config.getString("Messages." + messageID.name() + ".Notes", messageData.notes);
@@ -438,17 +441,13 @@ public class FlagsDataStore {
             }
         }
 
-        //save any changes
         try {
-            // If config updating was success, update version to 1
-            if (CONFIG_VERSION == 0) {
-                config.set("Version (Don't change this)", 1);
-            }
-            config.save(FlagsDataStore.messagesFilePath);
-        } catch (IOException ignored) {}
-
-        defaults.clear();
-        System.gc();
+            AtomicFiles.write(file.toPath(), config.saveToString());
+        } catch (IOException error) {
+            throw new IllegalStateException("Could not save " + file, error);
+        }
+        PRIOR_CONFIG_VERSION = previousVersion;
+        messages = next;
     }
 
     private void addDefault(HashMap<String, CustomizableMessage> defaults, Messages id, String text, String notes) {

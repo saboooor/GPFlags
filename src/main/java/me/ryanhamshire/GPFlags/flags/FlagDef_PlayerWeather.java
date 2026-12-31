@@ -6,16 +6,14 @@ import me.ryanhamshire.GPFlags.GPFlags;
 import me.ryanhamshire.GPFlags.MessageSpecifier;
 import me.ryanhamshire.GPFlags.Messages;
 import me.ryanhamshire.GPFlags.SetFlagResult;
-import me.ryanhamshire.GriefPrevention.Claim;
-import org.bukkit.Location;
 import org.bukkit.WeatherType;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.event.Listener;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
-public class FlagDef_PlayerWeather extends PlayerMovementFlagDefinition implements Listener {
+import java.util.function.Consumer;
+
+public class FlagDef_PlayerWeather extends PlayerEnvironmentFlagDefinition {
 
     public FlagDef_PlayerWeather(FlagManager manager, GPFlags plugin) {
         super(manager, plugin);
@@ -26,26 +24,31 @@ public class FlagDef_PlayerWeather extends PlayerMovementFlagDefinition implemen
         return FlagParameterType.WEATHER;
     }
 
-    @Override
-    public void onChangeClaim(Player player, Location from, Location to, Claim claimFrom, Claim claimTo, @Nullable Flag flagFrom, @Nullable Flag flagTo) {
-        // Reset the weather if moving from enabled to disabled
-        if (flagTo == null && flagFrom != null) {
-            player.resetPlayerWeather();
-            return;
-        }
+    private static WeatherType weather(Flag flag) {
+        if (flag.parameters.equalsIgnoreCase("sun")) return WeatherType.CLEAR;
+        if (flag.parameters.equalsIgnoreCase("rain")) return WeatherType.DOWNFALL;
+        return null;
+    }
 
-        // Set weather to new flag if exists
-        if (flagTo == null) return;
-        setPlayerWeather(player, flagTo);
+    @Override
+    protected boolean matches(Player player, Flag flag) {
+        return player.getPlayerWeather() == weather(flag);
+    }
+
+    @Override
+    protected Consumer<Player> capture(Player player) {
+        WeatherType previous = player.getPlayerWeather();
+        return previous == null ? Player::resetPlayerWeather : p -> p.setPlayerWeather(previous);
+    }
+
+    @Override
+    protected void apply(Player player, Flag flag) {
+        setPlayerWeather(player, flag);
     }
 
     public void setPlayerWeather(Player player, @NotNull Flag flag) {
-        String weather = flag.parameters;
-        if (weather.equalsIgnoreCase("sun")) {
-            player.setPlayerWeather(WeatherType.CLEAR);
-        } else if (weather.equalsIgnoreCase("rain")) {
-            player.setPlayerWeather(WeatherType.DOWNFALL);
-        }
+        WeatherType weather = weather(flag);
+        if (weather != null) player.setPlayerWeather(weather);
     }
 
     @Override

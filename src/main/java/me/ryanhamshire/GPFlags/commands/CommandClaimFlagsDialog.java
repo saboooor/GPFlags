@@ -1,5 +1,6 @@
 package me.ryanhamshire.GPFlags.commands;
 
+import me.ryanhamshire.GPFlags.FlagManager.ClaimEdit;
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.dialog.DialogResponseView;
 import io.papermc.paper.registry.data.dialog.ActionButton;
@@ -121,12 +122,10 @@ public class CommandClaimFlagsDialog implements TabExecutor {
         Flag local = localFlag(claimId, def);
         if (local != null) {
             // An explicit off value must be removed to restore inheritance.
-            SetFlagResult result = local.getSet()
-                    ? GPFlags.getInstance().getFlagManager().setFlag(Long.toString(claimId), def, false, player)
-                    : GPFlags.getInstance().getFlagManager().unSetFlag(Long.toString(claimId), def);
+            SetFlagResult result = GPFlags.getInstance().getFlagManager().editClaimFlag(
+                    claim, def, local.getSet() ? ClaimEdit.DISABLE : ClaimEdit.UNSET, player);
             MessagingUtil.sendMessage(player, result.isSuccess() ? TextMode.Success : TextMode.Err,
                     result.getMessage().getMessageID(), result.getMessage().getMessageParams());
-            if (result.isSuccess()) GPFlags.getInstance().getFlagManager().save();
         } else {
             new CommandSetClaimFlag().onCommand(player, Objects.requireNonNull(Bukkit.getPluginCommand("setclaimflag")),
                     "setclaimflag", new String[]{def.getName()});
@@ -183,10 +182,9 @@ public class CommandClaimFlagsDialog implements TabExecutor {
                 return;
             }
             SetFlagResult result = GPFlags.getInstance().getFlagManager()
-                    .setFlag(Long.toString(claimId), def, false, player);
+                    .editClaimFlag(currentClaim(player), def, ClaimEdit.DISABLE, player);
             MessagingUtil.sendMessage(player, result.isSuccess() ? TextMode.Success : TextMode.Err,
                     result.getMessage().getMessageID(), result.getMessage().getMessageParams());
-            if (result.isSuccess()) GPFlags.getInstance().getFlagManager().save();
             menu(player, claimId, page, query);
         }));
         if (flag != null) buttons.add(button(player, claimId, "Remove", view -> {

@@ -14,15 +14,17 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 
 public class ClaimResizeListener implements Listener {
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     private void onClaimResize(ClaimResizeEvent event) {
         Claim claimTo = event.getTo();
         Claim claimFrom = event.getFrom();
         World world = claimFrom.getGreaterBoundaryCorner().getWorld();
+        if (world == null) return;
         for (Player player : world.getPlayers()) {
             Location loc = Util.getInBoundsLocation(player);
 
@@ -38,7 +40,7 @@ public class ClaimResizeListener implements Listener {
                     borderEvent = new PlayerPostClaimBorderEvent(player, claimFrom, null, loc, loc);
                 }
                 Bukkit.getPluginManager().callEvent(borderEvent);
-                return;
+                continue;
             }
             // Resizing a claim and falling on the inside
             if (claimTo.contains(loc, false, false) && !claimFrom.contains(loc, false, false)) {
@@ -52,7 +54,7 @@ public class ClaimResizeListener implements Listener {
         Flag keepLoaded = manager.getRawClaimFlag(claimFrom, "KeepLoaded");
         if (keepLoaded != null) {
             FlagDefinition def = manager.getFlagDefinitionByName("KeepLoaded");
-            if (keepLoaded.getSet()) {
+            if (def != null && keepLoaded.getSet()) {
                 def.onFlagUnset(claimFrom);
                 def.onFlagSet(claimTo, null);
             }
@@ -62,11 +64,7 @@ public class ClaimResizeListener implements Listener {
         if (changeBiome != null && changeBiome.getSet()) {
             FlagDefinition def = manager.getFlagDefinitionByName("ChangeBiome");
             if (def instanceof FlagDef_ChangeBiome) {
-                ((FlagDef_ChangeBiome) def).changeBiome(
-                        Bukkit.getConsoleSender(),
-                        claimTo,
-                        changeBiome.getParameters()
-                );
+                ((FlagDef_ChangeBiome) def).resize(claimFrom, claimTo, changeBiome.getParameters());
             }
         }
 

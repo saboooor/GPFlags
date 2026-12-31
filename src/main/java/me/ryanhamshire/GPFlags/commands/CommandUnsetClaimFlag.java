@@ -1,5 +1,6 @@
 package me.ryanhamshire.GPFlags.commands;
 
+import me.ryanhamshire.GPFlags.FlagManager.ClaimEdit;
 import me.ryanhamshire.GPFlags.GPFlags;
 import me.ryanhamshire.GPFlags.Messages;
 import me.ryanhamshire.GPFlags.SetFlagResult;
@@ -62,10 +63,9 @@ public class CommandUnsetClaimFlag implements TabExecutor {
             return true;
         }
 
-        SetFlagResult result = plugin.getFlagManager().unSetFlag(claimID.toString(), def);
+        SetFlagResult result = plugin.getFlagManager().editClaimFlag(claim, def, ClaimEdit.UNSET, sender);
         String color = result.isSuccess() ? TextMode.Success : TextMode.Err;
         MessagingUtil.sendMessage(player, color, result.getMessage().getMessageID(), result.getMessage().getMessageParams());
-        if (result.isSuccess()) plugin.getFlagManager().save();
 
         return true;
     }

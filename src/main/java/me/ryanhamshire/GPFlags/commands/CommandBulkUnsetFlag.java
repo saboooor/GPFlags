@@ -1,5 +1,6 @@
 package me.ryanhamshire.GPFlags.commands;
 
+import me.ryanhamshire.GPFlags.FlagManager.ClaimEdit;
 import me.ryanhamshire.GPFlags.GPFlags;
 import me.ryanhamshire.GPFlags.Messages;
 import me.ryanhamshire.GPFlags.SetFlagResult;
@@ -53,8 +54,7 @@ public class CommandBulkUnsetFlag implements TabExecutor {
         OfflinePlayer player = Bukkit.getOfflinePlayer(playerName);
         Vector<Claim> playerClaims = GriefPrevention.instance.dataStore.getPlayerData(player.getUniqueId()).getClaims();
         for (Claim claim : playerClaims) {
-            SetFlagResult result = gpflags.getFlagManager().unSetFlag(claim.getID().toString(), def);
-            if (result.isSuccess()) gpflags.getFlagManager().save();
+            SetFlagResult result = gpflags.getFlagManager().editClaimFlag(claim, def, ClaimEdit.UNSET, commandSender);
             String color = result.isSuccess() ? TextMode.Success : TextMode.Err;
             MessagingUtil.sendMessage(commandSender, color, result.getMessage().getMessageID(), result.getMessage().getMessageParams());
         }

@@ -1,7 +1,7 @@
 package me.ryanhamshire.GPFlags.commands;
 
+import me.ryanhamshire.GPFlags.FlagManager.ClaimEdit;
 import me.ryanhamshire.GPFlags.*;
-import me.ryanhamshire.GPFlags.flags.FlagDef_ChangeBiome;
 import me.ryanhamshire.GPFlags.flags.FlagDefinition;
 import me.ryanhamshire.GPFlags.util.MessagingUtil;
 import me.ryanhamshire.GPFlags.util.Util;
@@ -65,6 +65,13 @@ public class CommandSetClaimFlag implements TabExecutor {
             return true;
         }
 
+        // If they are trying to use subdivisions with an old GP version, deny it.
+        Long claimID = claim.getID();
+        if (claimID == null || claimID < 0) {
+            MessagingUtil.sendMessage(player, TextMode.Err, Messages.UpdateGPForSubdivisionFlags);
+            return true;
+        }
+
         // Check that they can set flags in the area
         if (!Util.canConfigureClaimFlags(player, claim, def)) {
             MessagingUtil.sendMessage(player, TextMode.Err, Messages.NotYourClaim);
@@ -76,7 +83,7 @@ public class CommandSetClaimFlag implements TabExecutor {
 
         // Prevent combining OwnerMemberFly with OwnerFly
         Collection<Flag> flags;
-        flags = gpflags.getFlagManager().getFlags(claim.getID().toString());
+        flags = gpflags.getFlagManager().getFlags(claimID.toString());
         for (Flag flag : flags) {
             if (flagName.equalsIgnoreCase("OwnerFly")) {
                 if (flag.getFlagDefinition().getName().equalsIgnoreCase("OwnerMemberFly")) {
@@ -92,13 +99,6 @@ public class CommandSetClaimFlag implements TabExecutor {
             }
         }
 
-        // Apply the biome before persisting the flag so invalid values are rejected.
-        if (flagName.equalsIgnoreCase("ChangeBiome")) {
-            if (args.length < 2) return false;
-            FlagDef_ChangeBiome flagD = (FlagDef_ChangeBiome) gpflags.getFlagManager().getFlagDefinitionByName("changebiome");
-            if (!flagD.changeBiome(commandSender, claim, String.join(" ", params))) return true;
-        }
-
         // Check permissions for mob type
         if (flagName.equalsIgnoreCase("NoMobSpawnsType")) {
             if (params.length == 0) return false;
@@ -110,18 +110,10 @@ public class CommandSetClaimFlag implements TabExecutor {
             }
         }
 
-        // If they are trying to use subdivisions with an old GP version, deny it.
-        Long claimID = claim.getID();
-        if (claimID == null || claimID == -1) {
-            MessagingUtil.sendMessage(player, TextMode.Err, Messages.UpdateGPForSubdivisionFlags);
-            return true;
-        }
-
         // Change the flag in the file storage
-        SetFlagResult result = gpflags.getFlagManager().setFlag(claimID.toString(), def, true, commandSender, params);
+        SetFlagResult result = gpflags.getFlagManager().editClaimFlag(claim, def, ClaimEdit.SET, commandSender, params);
         String color = result.isSuccess() ? TextMode.Success : TextMode.Err;
         MessagingUtil.sendMessage(player, color, result.getMessage().getMessageID(), result.getMessage().getMessageParams());
-        if (result.isSuccess()) gpflags.getFlagManager().save();
 
         return true;
     }

@@ -28,9 +28,20 @@ public class CommandGPFlags implements TabExecutor {
                 MessagingUtil.sendMessage(commandSender, TextMode.Err, Messages.NoCommandPermission, command.toString());
                 return true;
             }
-            me.ryanhamshire.GPFlags.GPFlags.getInstance().reloadConfig();
-            GPFlags.getInstance().getFlagsDataStore().loadMessages();
-            MessagingUtil.sendMessage(commandSender, TextMode.Success, Messages.ReloadComplete);
+            GPFlags plugin = GPFlags.getInstance();
+            try {
+                plugin.reloadConfig();
+                plugin.getFlagsDataStore().loadMessages();
+            } catch (IllegalStateException error) {
+                plugin.getLogger().log(java.util.logging.Level.SEVERE, "GPFlags reload failed", error);
+                MessagingUtil.sendMessage(commandSender, "<red>Reload failed. Check the server log and repair the file.");
+                return true;
+            }
+            if (GPFlags.getInstance().getFlagManager().canEditFlags()) {
+                MessagingUtil.sendMessage(commandSender, TextMode.Success, Messages.ReloadComplete);
+            } else {
+                MessagingUtil.sendMessage(commandSender, TextMode.Err, Messages.FlagLoadFailed);
+            }
             return true;
         }
 

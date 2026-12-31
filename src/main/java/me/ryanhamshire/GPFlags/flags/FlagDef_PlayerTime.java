@@ -6,15 +6,13 @@ import me.ryanhamshire.GPFlags.GPFlags;
 import me.ryanhamshire.GPFlags.MessageSpecifier;
 import me.ryanhamshire.GPFlags.Messages;
 import me.ryanhamshire.GPFlags.SetFlagResult;
-import me.ryanhamshire.GriefPrevention.Claim;
-import org.bukkit.Location;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.event.Listener;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
-public class FlagDef_PlayerTime extends PlayerMovementFlagDefinition implements Listener {
+import java.util.function.Consumer;
+
+public class FlagDef_PlayerTime extends PlayerEnvironmentFlagDefinition {
 
     public FlagDef_PlayerTime(FlagManager manager, GPFlags plugin) {
         super(manager, plugin);
@@ -25,30 +23,35 @@ public class FlagDef_PlayerTime extends PlayerMovementFlagDefinition implements 
         return FlagParameterType.TIME;
     }
 
-    @Override
-    public void onChangeClaim(Player player, Location from, Location to, Claim claimFrom, Claim claimTo, @Nullable Flag flagFrom, @Nullable Flag flagTo) {
-        // Reset the time if moving from enabled to disabled
-        if (flagTo == null && flagFrom != null) {
-            player.resetPlayerTime();
-            return;
-        }
+    private static long ticks(Flag flag) {
+        if (flag.parameters.equalsIgnoreCase("day")) return 0;
+        if (flag.parameters.equalsIgnoreCase("noon")) return 6000;
+        if (flag.parameters.equalsIgnoreCase("night")) return 12566;
+        if (flag.parameters.equalsIgnoreCase("midnight")) return 18000;
+        return -1;
+    }
 
-        // Set time to new flag if exists
-        if (flagTo == null) return;
-        setPlayerTime(player, flagTo);
+    @Override
+    protected boolean matches(Player player, Flag flag) {
+        return !player.isPlayerTimeRelative() && player.getPlayerTimeOffset() == ticks(flag);
+    }
+
+    @Override
+    protected Consumer<Player> capture(Player player) {
+        long offset = player.getPlayerTimeOffset();
+        boolean relative = player.isPlayerTimeRelative();
+        if (relative && offset == 0) return Player::resetPlayerTime;
+        return p -> p.setPlayerTime(offset, relative);
+    }
+
+    @Override
+    protected void apply(Player player, Flag flag) {
+        setPlayerTime(player, flag);
     }
 
     public void setPlayerTime(Player player, @NotNull Flag flag) {
-        String time = flag.parameters;
-        if (time.equalsIgnoreCase("day")) {
-            player.setPlayerTime(0, false);
-        } else if (time.equalsIgnoreCase("noon")) {
-            player.setPlayerTime(6000, false);
-        } else if (time.equalsIgnoreCase("night")) {
-            player.setPlayerTime(12566, false);
-        } else if (time.equalsIgnoreCase("midnight")) {
-            player.setPlayerTime(18000, false);
-        }
+        long ticks = ticks(flag);
+        if (ticks >= 0) player.setPlayerTime(ticks, false);
     }
 
     @Override

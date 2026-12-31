@@ -36,8 +36,6 @@ import me.ryanhamshire.GriefPrevention.events.ClaimDeletedEvent;
  */
 public class PlayerListener implements Listener {
 
-    private static final DataStore dataStore = GriefPrevention.instance.dataStore;
-
     @EventHandler(ignoreCancelled = true)
     private void onMove(PlayerMoveEvent event) {
         Location locTo = event.getTo();
@@ -142,8 +140,9 @@ public class PlayerListener implements Listener {
     private void onLogin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         Location spawn = player.getLocation();
+        DataStore dataStore = GriefPrevention.instance.dataStore;
         Claim cachedClaim = dataStore.getPlayerData(player.getUniqueId()).lastClaim;
-        Claim claim = GriefPrevention.instance.dataStore.getClaimAt(spawn,false, cachedClaim);
+        Claim claim = dataStore.getClaimAt(spawn, false, cachedClaim);
         PlayerPostClaimBorderEvent borderEvent = new PlayerPostClaimBorderEvent(event.getPlayer(), null, claim, null, spawn);
         Bukkit.getPluginManager().callEvent(borderEvent);
     }
@@ -152,8 +151,9 @@ public class PlayerListener implements Listener {
     private void onRespawn(PlayerRespawnEvent event) {
         Player player = event.getPlayer();
         Location spawn = event.getRespawnLocation();
+        DataStore dataStore = GriefPrevention.instance.dataStore;
         Claim cachedClaim = dataStore.getPlayerData(player.getUniqueId()).lastClaim;
-        Claim claim = GriefPrevention.instance.dataStore.getClaimAt(spawn,false, cachedClaim);
+        Claim claim = dataStore.getClaimAt(spawn, false, cachedClaim);
         PlayerPostClaimBorderEvent borderEvent = new PlayerPostClaimBorderEvent(event.getPlayer(), null, claim, null, spawn);
         Bukkit.getPluginManager().callEvent(borderEvent);
     }
@@ -171,7 +171,8 @@ public class PlayerListener implements Listener {
      * @return If the movement was prevented
      */
     public static boolean flagsPreventMovement(Location locTo, Location locFrom, Set<Player> players) {
-        if (locTo.getBlockX() == locFrom.getBlockX() &&
+        if (locTo.getWorld() == locFrom.getWorld() &&
+                locTo.getBlockX() == locFrom.getBlockX() &&
                 locTo.getBlockY() == locFrom.getBlockY() &&
                 locTo.getBlockZ() == locFrom.getBlockZ()) {
             return false;
@@ -180,6 +181,7 @@ public class PlayerListener implements Listener {
         if (players.isEmpty()) return false;
         Location locFromAdj = Util.getInBoundsLocation(locFrom);
         Location locToAdj = Util.getInBoundsLocation(locTo);
+        DataStore dataStore = GriefPrevention.instance.dataStore;
         Claim claimFrom = dataStore.getClaimAt(locFromAdj, false, null);
         Claim claimTo = dataStore.getClaimAt(locToAdj, false, null);
         if (claimTo == claimFrom) {

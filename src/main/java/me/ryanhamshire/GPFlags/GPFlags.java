@@ -6,7 +6,9 @@ import java.util.logging.Level;
 import com.google.common.collect.ImmutableMap;
 import me.ryanhamshire.GPFlags.commands.*;
 import me.ryanhamshire.GPFlags.flags.FlagDefinition;
+import me.ryanhamshire.GPFlags.flags.FlagDef_ChangeBiome;
 import me.ryanhamshire.GPFlags.flags.FlagDescriptions;
+import me.ryanhamshire.GPFlags.flags.PlayerEnvironmentFlagDefinition;
 import me.ryanhamshire.GPFlags.hooks.PlaceholderApiHook;
 import me.ryanhamshire.GPFlags.listener.*;
 import me.ryanhamshire.GPFlags.util.MessagingUtil;
@@ -53,6 +55,7 @@ public class GPFlags extends JavaPlugin {
         Bukkit.getPluginManager().registerEvents(new ClaimCreatedListener(), this);
         Bukkit.getPluginManager().registerEvents(new ClaimTransferListener(), this);
         Bukkit.getPluginManager().registerEvents(new FlightManager(), this);
+        Bukkit.getScheduler().runTaskTimer(this, FlightManager::refreshGrants, 20L, 20L);
 
         this.flagsDataStore = new FlagsDataStore();
         reloadConfig();
@@ -92,6 +95,12 @@ public class GPFlags extends JavaPlugin {
     }
 
     public void onDisable() {
+        FlightManager.shutdown();
+        for (FlagDefinition def : flagManager.getFlagDefinitions()) {
+            if (def instanceof PlayerEnvironmentFlagDefinition) ((PlayerEnvironmentFlagDefinition) def).shutdown();
+        }
+        FlagDefinition biome = flagManager.getFlagDefinitionByName("ChangeBiome");
+        if (biome instanceof FlagDef_ChangeBiome) ((FlagDef_ChangeBiome) biome).stop();
         FlagDef_ViewContainers.getViewingInventories().forEach(inv -> {
             inv.setContents(new ItemStack[inv.getSize()]);
             new ArrayList<>(inv.getViewers()).forEach(HumanEntity::closeInventory);
@@ -107,8 +116,14 @@ public class GPFlags extends JavaPlugin {
      */
     public void reloadConfig() {
         FlagDescriptions.reload(this);
-        this.worldSettingsManager = new WorldSettingsManager();
-        new GPFlagsConfig(this);
+        WorldSettingsManager previous = worldSettingsManager;
+        worldSettingsManager = new WorldSettingsManager();
+        try {
+            new GPFlagsConfig(this);
+        } catch (RuntimeException error) {
+            worldSettingsManager = previous;
+            throw error;
+        }
     }
 
     /**

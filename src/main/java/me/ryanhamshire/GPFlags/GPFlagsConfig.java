@@ -12,7 +12,7 @@ import me.ryanhamshire.GriefPrevention.GriefPrevention;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.configuration.file.YamlConfiguration;
+import me.ryanhamshire.GPFlags.util.AtomicFiles;
 
 import java.io.File;
 import java.io.IOException;
@@ -35,71 +35,19 @@ public class GPFlagsConfig {
     }
 
     public void loadConfig() {
-        this.flagManager.clear();
-
-        //load the config if it exists
-        FileConfiguration inConfig = YamlConfiguration.loadConfiguration(new File(FlagsDataStore.configFilePath));
-        FileConfiguration outConfig = new YamlConfiguration();
-
-        LOG_ENTER_EXIT_COMMANDS = inConfig.getBoolean("Settings.Log Enter/Exit Messages To Console", true);
-        outConfig.set("Settings.Log Enter/Exit Messages To Console", LOG_ENTER_EXIT_COMMANDS);
-
-        List<World> worlds = plugin.getServer().getWorlds();
-        ArrayList<String> worldSettingsKeys = new ArrayList<>();
-        for (World world : worlds) {
-            worldSettingsKeys.add(world.getName());
-        }
-
-        for (String worldName : worldSettingsKeys) {
-            WorldSettings settings = plugin.getWorldSettingsManager().create(worldName);
-
-            settings.worldGamemodeDefault = inConfig.getString("World Flags." + worldName + ".Default Gamemode", "survival");
-            String worldGMDefault = settings.worldGamemodeDefault;
-            if (!worldGMDefault.equalsIgnoreCase("survival") && !worldGMDefault.equalsIgnoreCase("creative") &&
-                    !worldGMDefault.equalsIgnoreCase("adventure") && !worldGMDefault.equalsIgnoreCase("spectator")) {
-                settings.worldGamemodeDefault = "survival";
-            }
-            outConfig.set("World Flags." + worldName + ".Default Gamemode", settings.worldGamemodeDefault);
-
-            settings.pvpRequiresClaimFlag = inConfig.getBoolean("World Flags." + worldName + ".PvP Only In PvP-Flagged Claims", false);
-            outConfig.set("World Flags." + worldName + ".PvP Only In PvP-Flagged Claims", settings.pvpRequiresClaimFlag);
-
-            settings.pvpDeniedMessage = inConfig.getString("World Flags." + worldName + ".Message To Send When PvP Is Denied",
-                    "Player vs. player combat is restricted to designated areas.");
-            outConfig.set("World Flags." + worldName + ".Message To Send When PvP Is Denied", settings.pvpDeniedMessage);
-
-            settings.pvpEnterClaimMessageEnabled = inConfig.getBoolean("World Flags." + worldName + ".Send Message On Enter PvP Enabled Claim", false);
-            outConfig.set("World Flags." + worldName + ".Send Message On Enter PvP Enabled Claim", settings.pvpEnterClaimMessageEnabled);
-
-            settings.pvpEnterClaimMessage = inConfig.getString("World Flags." + worldName + ".Message",
-                    "PvP is enabled in this claim, be careful");
-            outConfig.set("World Flags." + worldName + ".Message", settings.pvpEnterClaimMessage);
-
-            settings.pvpExitClaimMessageEnabled = inConfig.getBoolean("World Flags." + worldName + ".Send Message On Exit PvP Enabled Claim", false);
-            outConfig.set("World Flags." + worldName + ".Send Message On Exit PvP Enabled Claim", settings.pvpExitClaimMessageEnabled);
-
-            settings.pvpExitClaimMessage = inConfig.getString("World Flags." + worldName + ".ExitMessage", "PvP is disabled in this area, you are now safe");
-            outConfig.set("World Flags." + worldName + ".ExitMessage", settings.pvpExitClaimMessage);
-
-            settings.noMonsterSpawnIgnoreSpawners = inConfig.getBoolean("World Flags." + worldName + ".NoMonsterSpawn Flag Ignores Spawners and Eggs", true);
-            outConfig.set("World Flags." + worldName + ".NoMonsterSpawn Flag Ignores Spawners and Eggs", settings.noMonsterSpawnIgnoreSpawners);
-
-            settings.noMobSpawnIgnoreSpawners = inConfig.getBoolean("World Flags." + worldName + ".NoMobSpawn Flag Ignores Spawners and Eggs", true);
-            outConfig.set("World Flags." + worldName + ".NoMobSpawn Flag Ignores Spawners and Eggs", settings.noMobSpawnIgnoreSpawners);
-
-            settings.clearFlagsOnTransferClaim = inConfig.getBoolean("World Flags." + worldName + ".Reset Flags On Transfer Claim", false);
-            outConfig.set("World Flags." + worldName + ".Clear Flags On Transfer Claim", settings.clearFlagsOnTransferClaim);
-
-            outConfig.options().header("GP Flags\n" + "Plugin Version: " + plugin.getDescription().getVersion() +
-                    "\nServer Version: " + plugin.getServer().getVersion() + "\n\n");
-        }
-
+        File settingsFile = new File(FlagsDataStore.configFilePath);
+        FileConfiguration config = AtomicFiles.yaml(settingsFile.toPath());
+        List<String> worldNames = new ArrayList<>();
+        for (World world : plugin.getServer().getWorlds()) worldNames.add(world.getName());
+        applyWorldSettings(config, plugin.getWorldSettingsManager(), worldNames);
+        config.options().header("GP Flags\nPlugin Version: " + plugin.getDescription().getVersion() +
+                "\nServer Version: " + plugin.getServer().getVersion() + "\n\n");
         try {
-            outConfig.save(FlagsDataStore.configFilePath);
-            MessagingUtil.sendMessage(null, "Finished loading configuration.");
-        } catch (IOException exception) {
-            MessagingUtil.sendMessage(null, "Unable to write to the configuration file at \"" + FlagsDataStore.configFilePath + "\"");
+            AtomicFiles.write(settingsFile.toPath(), config.saveToString());
+        } catch (IOException error) {
+            throw new IllegalStateException("Could not save " + settingsFile, error);
         }
+        MessagingUtil.sendMessage(null, "Finished loading configuration.");
 
         //register flag definitions
         if (!plugin.registeredFlagDefinitions) {
@@ -240,6 +188,7 @@ public class GPFlagsConfig {
             // vault-reliant flags
             try {
                 if (Bukkit.getPluginManager().getPlugin("Vault") != null) {
+                    TrustPurchase.warnPending(plugin);
                     plugin.getCommand("buybuildtrust").setExecutor(new CommandBuyBuildTrust());
                     plugin.getCommand("buycontainertrust").setExecutor(new CommandBuyContainerTrust());
                     plugin.getCommand("buyaccesstrust").setExecutor(new CommandBuyAccessTrust());
@@ -256,6 +205,8 @@ public class GPFlagsConfig {
             this.flagManager.getFlagDefinitions().forEach(flagDefinition -> flagDefinition.updateSettings(plugin.getWorldSettingsManager()));
         }
 
+        FlagDef_ChangeBiome biome = (FlagDef_ChangeBiome) flagManager.getFlagDefinitionByName("ChangeBiome");
+        biome.stop();
         try {
             File flagsFile = new File(FlagsDataStore.flagsFilePath);
             List<MessageSpecifier> errors = this.flagManager.load(flagsFile);
@@ -267,22 +218,73 @@ public class GPFlagsConfig {
                 }
                 MessagingUtil.sendMessage(null, "<red>Problems encountered reading the flags data file! " +
                         "Please share this log and your 'flagsError.yml' and 'flags.yml' files with the developer.");
+                return;
             }
         } catch (Throwable e) {
             MessagingUtil.sendMessage(null, "<red>Unable to initialize the file system data store.  Details:");
-            MessagingUtil.sendMessage(null, e.getMessage());
+            plugin.getLogger().log(java.util.logging.Level.SEVERE, "The previous flags and flags.yml were kept.", e);
+            return;
         }
 
         //drop any flags which no longer correspond to existing land claims (maybe they were deleted)
         Collection<Claim> topLevelClaims = GriefPrevention.instance.dataStore.getClaims();
         HashSet<String> validIDs = new HashSet<>();
         for (Claim claim : topLevelClaims) {
-            validIDs.add(claim.getID().toString());
+            if (claim.getID() != null) validIDs.add(claim.getID().toString());
             for (Claim subclaim : claim.children) {
-                validIDs.add(subclaim.getID().toString());
+                if (subclaim.getID() != null) validIDs.add(subclaim.getID().toString());
             }
         }
         this.flagManager.removeExceptClaimIDs(validIDs);
+        biome.resume(null);
         MessagingUtil.sendMessage(null, "Finished loading data.");
+    }
+
+    static void applyWorldSettings(FileConfiguration config, WorldSettingsManager manager, List<String> worldNames) {
+        LOG_ENTER_EXIT_COMMANDS = config.getBoolean("Settings.Log Enter/Exit Messages To Console", true);
+        config.set("Settings.Log Enter/Exit Messages To Console", LOG_ENTER_EXIT_COMMANDS);
+
+        for (String worldName : worldNames) {
+            WorldSettings settings = manager.create(worldName);
+
+            settings.worldGamemodeDefault = config.getString("World Flags." + worldName + ".Default Gamemode", "survival");
+            String worldGMDefault = settings.worldGamemodeDefault;
+            if (!worldGMDefault.equalsIgnoreCase("survival") && !worldGMDefault.equalsIgnoreCase("creative") &&
+                    !worldGMDefault.equalsIgnoreCase("adventure") && !worldGMDefault.equalsIgnoreCase("spectator")) {
+                settings.worldGamemodeDefault = "survival";
+            }
+            config.set("World Flags." + worldName + ".Default Gamemode", settings.worldGamemodeDefault);
+
+            settings.pvpRequiresClaimFlag = config.getBoolean("World Flags." + worldName + ".PvP Only In PvP-Flagged Claims", false);
+            config.set("World Flags." + worldName + ".PvP Only In PvP-Flagged Claims", settings.pvpRequiresClaimFlag);
+
+            settings.pvpDeniedMessage = config.getString("World Flags." + worldName + ".Message To Send When PvP Is Denied",
+                    "Player vs. player combat is restricted to designated areas.");
+            config.set("World Flags." + worldName + ".Message To Send When PvP Is Denied", settings.pvpDeniedMessage);
+
+            settings.pvpEnterClaimMessageEnabled = config.getBoolean("World Flags." + worldName + ".Send Message On Enter PvP Enabled Claim", false);
+            config.set("World Flags." + worldName + ".Send Message On Enter PvP Enabled Claim", settings.pvpEnterClaimMessageEnabled);
+
+            settings.pvpEnterClaimMessage = config.getString("World Flags." + worldName + ".Message",
+                    "PvP is enabled in this claim, be careful");
+            config.set("World Flags." + worldName + ".Message", settings.pvpEnterClaimMessage);
+
+            settings.pvpExitClaimMessageEnabled = config.getBoolean("World Flags." + worldName + ".Send Message On Exit PvP Enabled Claim", false);
+            config.set("World Flags." + worldName + ".Send Message On Exit PvP Enabled Claim", settings.pvpExitClaimMessageEnabled);
+
+            settings.pvpExitClaimMessage = config.getString("World Flags." + worldName + ".ExitMessage", "PvP is disabled in this area, you are now safe");
+            config.set("World Flags." + worldName + ".ExitMessage", settings.pvpExitClaimMessage);
+
+            settings.noMonsterSpawnIgnoreSpawners = config.getBoolean("World Flags." + worldName + ".NoMonsterSpawn Flag Ignores Spawners and Eggs", true);
+            config.set("World Flags." + worldName + ".NoMonsterSpawn Flag Ignores Spawners and Eggs", settings.noMonsterSpawnIgnoreSpawners);
+
+            settings.noMobSpawnIgnoreSpawners = config.getBoolean("World Flags." + worldName + ".NoMobSpawn Flag Ignores Spawners and Eggs", true);
+            config.set("World Flags." + worldName + ".NoMobSpawn Flag Ignores Spawners and Eggs", settings.noMobSpawnIgnoreSpawners);
+
+            String clearKey = "World Flags." + worldName + ".Clear Flags On Transfer Claim";
+            String oldKey = "World Flags." + worldName + ".Reset Flags On Transfer Claim";
+            settings.clearFlagsOnTransferClaim = config.getBoolean(clearKey, config.getBoolean(oldKey, false));
+            config.set(clearKey, settings.clearFlagsOnTransferClaim);
+        }
     }
 }

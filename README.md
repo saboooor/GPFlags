@@ -1,1 +1,41 @@
 See the readme on [Modrinth](https://modrinth.com/plugin/gpflags/).
+
+## Server data and recovery
+
+Back up the world, GriefPrevention data, and `plugins/GPFlags` together before changing versions.
+
+- A failed flag load keeps the previous flags in memory and pauses edits. Check the log, repair `flags.yml`, and run `/gpflags reload`. A missing or blank file is valid on first use. To intentionally reset a populated file during reload, write an empty YAML mapping (`{}`).
+- Flags provided by unavailable integrations are preserved when saving. Known flag records accept the legacy scalar format or the `params` and `value` fields.
+- In each world's settings, `Clear Flags On Transfer Claim` defaults to false. The older `Reset Flags On Transfer Claim` is read when the current key is absent. Enabling this clears the transferred claim's local flags on an ownership change, including stored integration flags.
+
+### Claim flight
+
+GPFlags checks flight at the player's actual destination on the next tick. Teleports between worlds still cross a boundary when the coordinates match. A canceled or redirected teleport cannot grant flight at the abandoned destination.
+
+GPFlags tracks flight it enables during the current session. Leaving the area, disabling the last matching flag, disconnecting or stopping the plugin releases that grant. It rechecks active grants once per second so permission expiry and removed world or default flags also take effect while a player stands still. Another matching grant keeps flight available.
+
+Flight already enabled by another plugin stays available in unrestricted areas. Explicit `NoFlight` restrictions still apply. Bukkit exposes a single flight switch, so a second plugin enabling flight after GPFlags has already enabled it cannot be detected separately.
+
+### ChangeBiome
+
+Changes, resizes and restores share a server-thread queue. A tick validates one snapshot or works on at most one chunk. Minecraft stores biomes in 4 × 4 × 4 cells. A cell touching a claim boundary can also cover blocks outside it. Overlapping edits from neighboring claims or external editors cannot be separated within that cell.
+
+The first change records the original biomes under `biome-backups/<claim ID>/`. Keep this directory for as long as the flag is in use. Shrinking a claim restores the cells it releases. Removing the flag restores the remaining cells. A `pending` file records interrupted work. On startup, reload or world load, GPFlags checks the world and saved flag before resuming. It uses the claim's current boundaries.
+
+If a job stops, keep its backups and check the log. Restore any missing biome definitions or repair damaged files from a known good backup, then reload. If the pending operation conflicts with the current flag, review the claim before explicitly setting or unsetting the flag again. The queue cannot coordinate a hard crash with Minecraft's separate world saves.
+
+### Vault trust purchases
+
+The four purchase commands require an active offer. BuyAccessTrust, BuyContainerTrust and BuyBuildTrust use local claim flags. BuySubclaim also accepts an inherited offer in a subdivision and reserves the subdivision by saving a local off value before charging the buyer. Prices must be finite nonnegative decimals that round-trip through Vault's double precision API. The zero price grants trust without a payment. As before, paid admin claims have no owner payout.
+
+Each purchase uses one economy provider. Confirmed payout refusal triggers one refund. A missing response, unexpected amount, interruption or failed refund leaves a record in `trust-purchases/<claim ID>.yml`. Further purchases for that claim pause. The plugin counts unresolved records at startup when Vault is available. It never replays an uncertain payment.
+
+If a record remains, keep a copy and reconcile it with the provider and claim history before moving it out of the directory.
+
+1. Check the buyer, owner, claim, price, time and last stage. The stage identifies the operation about to be attempted. Check the provider ledger to determine whether it finished.
+2. Verify the buyer's trust and the local BuySubclaim override. A completed subclaim sale includes build and manage trust and a disabled local offer. A canceled inherited offer should have its local override removed.
+3. Resolve missing payouts, refunds and permissions once. Retain the record outside `trust-purchases` for support. Removing the live record allows a fresh purchase.
+
+## Local tests
+
+Use JDK 21 and Maven with the project's API dependencies available. Run `mvn clean verify`. The tests use temporary data folders and simulated server operations.

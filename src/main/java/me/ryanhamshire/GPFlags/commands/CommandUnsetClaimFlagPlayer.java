@@ -1,5 +1,6 @@
 package me.ryanhamshire.GPFlags.commands;
 
+import me.ryanhamshire.GPFlags.FlagManager.ClaimEdit;
 import me.ryanhamshire.GPFlags.*;
 import me.ryanhamshire.GPFlags.flags.FlagDefinition;
 import me.ryanhamshire.GPFlags.util.MessagingUtil;
@@ -51,12 +52,11 @@ public class CommandUnsetClaimFlagPlayer implements TabExecutor {
             return true;
         }
 
-        SetFlagResult result = gpflags.getFlagManager().unSetFlag(claim, def);
+        SetFlagResult result = gpflags.getFlagManager().editClaimFlag(claim, def, ClaimEdit.UNSET, sender);
         String color = result.isSuccess() ? TextMode.Success : TextMode.Err;
         MessagingUtil.sendMessage(sender, color, result.getMessage().getMessageID(), result.getMessage().getMessageParams());
         String message;
         if (result.isSuccess()) {
-            gpflags.getFlagManager().save();
             message = "<grey>Flag <aqua>" + def.getName() + " <grey>successfully unset in <aqua>" + player.getName() + "<grey>'s claim.";
 
         } else {

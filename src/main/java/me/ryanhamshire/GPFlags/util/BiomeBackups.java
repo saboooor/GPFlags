@@ -1,99 +1,194 @@
 package me.ryanhamshire.GPFlags.util;
 
-import org.bukkit.NamespacedKey;
-import org.bukkit.Registry;
 import org.bukkit.World;
-import org.bukkit.block.Biome;
-import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.Plugin;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.UUID;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.stream.Stream;
 
 /** Durable, per-claim snapshots of the biome cells actually overwritten. */
 public final class BiomeBackups {
-    private final File directory;
+    private static final String MARKER = "pending";
+    private final Path directory;
+    private final Logger logger;
+    private final BiomeUpdates updates;
 
     public BiomeBackups(Plugin plugin) {
-        directory = new File(plugin.getDataFolder(), "biome-backups");
+        this.directory = plugin.getDataFolder().toPath().resolve("biome-backups");
+        this.logger = plugin.getLogger();
+        this.updates = new BiomeUpdates(plugin);
     }
 
-    private YamlConfiguration read(File file) throws IOException {
-        YamlConfiguration data = new YamlConfiguration();
-        if (file.exists()) {
-            try {
-                data.load(file);
-            } catch (InvalidConfigurationException e) {
-                throw new IOException("Invalid biome backup: " + file, e);
-            }
-        }
-        return data;
+    public BiomeGrid grid(World world) {
+        return BiomeGrid.of(world, updates);
+    }
+
+    private Path folder(long id) {
+        if (id < 0) throw new IllegalArgumentException("Missing claim ID");
+        return directory.resolve(Long.toString(id));
     }
 
     public void capture(long claimId, World world, int chunkX, int chunkZ,
                         int minX, int maxX, int minY, int maxY, int minZ, int maxZ) throws IOException {
-        File folder = new File(directory, Long.toString(claimId));
-        Files.createDirectories(folder.toPath());
-        File file = new File(folder, world.getUID() + "_" + chunkX + "_" + chunkZ + ".yml");
-        YamlConfiguration data = read(file);
-        data.set("world", world.getUID().toString());
-        data.set("chunk-x", chunkX);
-        data.set("chunk-z", chunkZ);
-        // Minecraft stores biomes in 4x4x4 cells, including at claim boundaries.
-        for (int x = minX >> 2; x <= maxX >> 2; x++) {
-            for (int z = minZ >> 2; z <= maxZ >> 2; z++) {
-                for (int y = minY >> 2; y <= maxY >> 2; y++) {
-                    String key = "cells." + x + "," + y + "," + z;
-                    if (!data.contains(key)) {
-                        data.set(key, world.getBiome(x << 2, y << 2, z << 2).getKey().toString());
+        BiomeSnapshot.capture(grid(world), folder(claimId), chunkX, chunkZ,
+                new BiomeArea(minX, maxX, minY, maxY, minZ, maxZ));
+    }
+
+    /** Compatibility entry point for callers that explicitly request a synchronous restore. */
+    public void restore(long claimId, World world) throws IOException {
+        if (Files.notExists(folder(claimId))) return;
+        if (world == null) throw new IOException("Claim world is unavailable");
+        Job job = start(claimId, grid(world), null, null);
+        while (!job.step()) {
+            // The plugin itself runs these steps from one shared scheduler.
+        }
+    }
+
+    public boolean hasBackup(long claimId) {
+        return !Files.notExists(folder(claimId));
+    }
+
+    /** A null target means restore the complete claim. Otherwise restore only
+     * released cells, then apply the new biome within the current bounds. */
+    public Job start(long claimId, BiomeGrid grid, BiomeArea area, String target) throws IOException {
+        if ((area == null) != (target == null) || (target != null && (!grid.registered(target) || !area.fits(grid)))) {
+            throw new IOException("Invalid biome change for claim " + claimId);
+        }
+        Path dir = folder(claimId);
+        if (Files.isSymbolicLink(dir) || Files.isSymbolicLink(dir.resolve(MARKER))) {
+            throw new IOException("Unexpected link in " + dir);
+        }
+        if (!Files.notExists(dir.resolve(MARKER))) {
+            try {
+                if (!new Pending(dir).world.equals(grid.worldId())) {
+                    throw new IOException("Different world in pending biome change for claim " + claimId);
+                }
+            } catch (RuntimeException error) {
+                throw new IOException("Invalid pending biome change for claim " + claimId, error);
+            }
+        }
+        Job job = new Job(dir, grid, area, target);
+        YamlConfiguration marker = new YamlConfiguration();
+        marker.set("world", grid.worldId().toString());
+        marker.set("action", target == null ? "restore" : "change");
+        if (target != null) marker.set("biome", target);
+        AtomicFiles.write(dir.resolve(MARKER), marker.saveToString());
+        return job;
+    }
+
+    public static final class Pending {
+        public final long id;
+        public final UUID world;
+        public final String target;
+
+        private Pending(Path dir) {
+            id = Long.parseLong(dir.getFileName().toString());
+            YamlConfiguration data = AtomicFiles.yaml(dir.resolve(MARKER));
+            world = UUID.fromString(data.getString("world"));
+            target = data.getString("biome");
+            String action = data.getString("action");
+            if (!world.toString().equals(data.getString("world"))
+                    || (target != null && (!data.isString("biome") || target.isEmpty()))
+                    || id < 0 || !Long.toString(id).equals(dir.getFileName().toString())
+                    || !(target == null ? "restore" : "change").equals(action)) {
+                throw new IllegalArgumentException("Invalid pending action");
+            }
+        }
+    }
+
+    public List<Pending> pending() throws IOException {
+        List<Pending> result = new ArrayList<>();
+        if (Files.notExists(directory)) return result;
+        try (Stream<Path> dirs = Files.list(directory)) {
+            dirs.filter(path -> !Files.isSymbolicLink(path) && Files.isRegularFile(path.resolve(MARKER))).forEach(dir -> {
+                try {
+                    result.add(new Pending(dir));
+                } catch (RuntimeException error) {
+                    logger.log(Level.SEVERE, "Cannot read pending biome change in " + dir, error);
+                }
+            });
+        }
+        return result;
+    }
+
+    /** Retain file names, never the complete set of cells or a task per chunk.
+     * Check every old snapshot before the first write. Re-read on restore so
+     * a damaged replacement file also fails safely. */
+    public static final class Job {
+        private final Path dir;
+        private final BiomeGrid grid;
+        private final BiomeArea area;
+        private final String target;
+        private final Deque<Path> validate = new ArrayDeque<>();
+        private final Deque<Path> restore = new ArrayDeque<>();
+        private long completed;
+        private boolean cancelled;
+        private boolean finished;
+
+        private Job(Path dir, BiomeGrid grid, BiomeArea area, String target) throws IOException {
+            this.dir = dir;
+            this.grid = grid;
+            this.area = area;
+            this.target = target;
+            if (!Files.notExists(dir)) {
+                try (Stream<Path> files = Files.list(dir)) {
+                    files.filter(file -> file.getFileName().toString().endsWith(".yml"))
+                            .sorted().forEach(validate::add);
+                }
+                String prefix = grid.worldId() + "_";
+                for (Path file : validate) {
+                    if (Files.isSymbolicLink(file) || !file.getFileName().toString().startsWith(prefix)) {
+                        throw new IOException("Unexpected snapshot for claim " + dir + ": " + file);
                     }
                 }
             }
         }
-        File temporary = new File(folder, file.getName() + ".tmp");
-        data.save(temporary);
-        Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING);
-    }
 
-    public void restore(long claimId, World world) throws IOException {
-        File folder = new File(directory, Long.toString(claimId));
-        if (!folder.exists()) return;
-        File[] files = folder.listFiles((dir, name) -> name.endsWith(".yml"));
-        if (files == null) throw new IOException("Cannot list " + folder);
-        if (world == null) throw new IOException("Claim world is unavailable");
-        for (File file : files) {
-            YamlConfiguration data = read(file);
-            if (!world.getUID().toString().equals(data.getString("world"))) {
-                throw new IOException("Backup world does not match: " + file);
+        public long completed() { return completed; }
+        public long total() { return area == null ? 0 : area.chunks(); }
+        public UUID world() { return grid.worldId(); }
+        public void cancel() { cancelled = true; }
+
+        public boolean step() throws IOException {
+            if (cancelled || finished) return true;
+            if (!validate.isEmpty()) {
+                Path file = validate.getFirst();
+                if (BiomeSnapshot.read(grid, file).needsRestore(area)) restore.add(file);
+                validate.removeFirst();
+            } else if (!restore.isEmpty()) {
+                BiomeSnapshot.read(grid, restore.getFirst()).restoreOutside(area, () -> cancelled);
+                restore.removeFirst();
+            } else if (completed < total()) {
+                int chunkX = area.chunkX(completed);
+                int chunkZ = area.chunkZ(completed);
+                grid.load(chunkX, chunkZ);
+                if (cancelled) return true;
+                BiomeSnapshot.capture(grid, dir, chunkX, chunkZ, area);
+                area.visit(chunkX, chunkZ, (x, y, z) ->
+                        grid.write(x << 2, Math.max(grid.minHeight(), y << 2), z << 2, target));
+                grid.refresh(chunkX, chunkZ);
+                completed++;
             }
-            if (data.getConfigurationSection("cells") == null) {
-                throw new IOException("Missing biome cells: " + file);
+            if (cancelled) return true;
+            if (!validate.isEmpty() || !restore.isEmpty() || completed < total()) return false;
+            Files.deleteIfExists(dir.resolve(MARKER));
+            boolean empty;
+            try (Stream<Path> files = Files.list(dir)) {
+                empty = !files.findAny().isPresent();
             }
-            // Validate all biome keys before modifying this chunk.
-            for (String cell : data.getConfigurationSection("cells").getKeys(false)) {
-                NamespacedKey key = NamespacedKey.fromString(data.getString("cells." + cell));
-                if (key == null || Registry.BIOME.get(key) == null) {
-                    throw new IOException("Biome no longer registered in " + file);
-                }
-            }
-            int chunkX = data.getInt("chunk-x");
-            int chunkZ = data.getInt("chunk-z");
-            world.getChunkAt(chunkX, chunkZ).load();
-            for (String cell : data.getConfigurationSection("cells").getKeys(false)) {
-                String[] coordinates = cell.split(",");
-                Biome biome = Registry.BIOME.get(NamespacedKey.fromString(data.getString("cells." + cell)));
-                world.setBiome(Integer.parseInt(coordinates[0]) << 2,
-                        Integer.parseInt(coordinates[1]) << 2,
-                        Integer.parseInt(coordinates[2]) << 2, biome);
-            }
-            world.refreshChunk(chunkX, chunkZ);
-            Files.delete(file.toPath());
+            if (empty) Files.delete(dir);
+            finished = true;
+            return true;
         }
-        File[] remaining = folder.listFiles();
-        if (remaining != null && remaining.length == 0) Files.delete(folder.toPath());
     }
 }

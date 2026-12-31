@@ -1,71 +1,10 @@
 package me.ryanhamshire.GPFlags.flags;
 
 import me.ryanhamshire.GPFlags.*;
-import me.ryanhamshire.GPFlags.util.MessagingUtil;
-import me.ryanhamshire.GriefPrevention.Claim;
-import me.ryanhamshire.GriefPrevention.ClaimPermission;
-import org.bukkit.Location;
-import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
-import org.jetbrains.annotations.Nullable;
 
-import java.util.Collections;
-import java.util.List;
-
-public class FlagDef_BuyBuildTrust extends PlayerMovementFlagDefinition {
+public class FlagDef_BuyBuildTrust extends BuyTrustFlagDefinition {
 
     public FlagDef_BuyBuildTrust(FlagManager manager, GPFlags plugin) {
-        super(manager, plugin);
-    }
-
-    @Override
-    public FlagParameterType getParameterType() {
-        return FlagParameterType.NUMBER;
-    }
-
-    @Override
-    public String getName() {
-        return "BuyBuildTrust";
-    }
-
-    @Override
-    public MessageSpecifier getSetMessage(String parameters) {
-        return new MessageSpecifier(Messages.EnableBuyBuildTrust, parameters);
-    }
-
-    @Override
-    public MessageSpecifier getUnSetMessage() {
-        return new MessageSpecifier(Messages.DisableBuyBuildTrust);
-    }
-
-    @Override
-    public List<FlagType> getFlagType() {
-        return Collections.singletonList(FlagType.CLAIM);
-    }
-
-    @Override
-    public SetFlagResult validateParameters(String parameters, CommandSender sender) {
-        if (parameters.isEmpty())
-            return new SetFlagResult(false, new MessageSpecifier(Messages.CostRequired));
-
-        try {
-            double cost = Double.parseDouble(parameters);
-            if (cost < 0) {
-                return new SetFlagResult(false, new MessageSpecifier(Messages.CostRequired));
-            }
-        } catch (NumberFormatException e) {
-            return new SetFlagResult(false, new MessageSpecifier(Messages.CostRequired));
-        }
-
-        return new SetFlagResult(true, this.getSetMessage(parameters));
-    }
-
-    @Override
-    public void onChangeClaim(Player player, Location lastLocation, Location to, Claim claimFrom, Claim claimTo, @Nullable Flag flagFrom, @Nullable Flag flagTo) {
-        if (flagTo == null) return;
-
-        if (claimTo == null) return;
-        if (claimTo.getPermission(player.getUniqueId().toString()) == ClaimPermission.Build) return;
-        MessagingUtil.sendMessage(player, TextMode.Info, Messages.BuildTrustPrice, flagTo.parameters);
+        super(manager, plugin, TrustOffer.BUILD, Messages.EnableBuyBuildTrust, Messages.DisableBuyBuildTrust);
     }
 }
