@@ -28,6 +28,7 @@ import org.mockito.MockedStatic;
 
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -472,5 +473,21 @@ class PlayerEnvironmentTest {
         when(one.checkPermission(player, ClaimPermission.Access, null)).thenReturn(null);
         tick();
         assertEquals(GameMode.SURVIVAL, mode);
+    }
+
+    @Test void customEnvironmentFlagsCanStillSupplyAConsumerToRestorePlayerState() {
+        var custom = new FlagDef_PlayerTime(flags, plugin) {
+            @Override protected Consumer<Player> capture(Player target) {
+                return restored -> restored.setPlayerTime(321L, true);
+            }
+        };
+        current = first;
+        edit(one, custom, ClaimEdit.SET, "noon");
+        tick();
+        assertEquals(6000, offset);
+        edit(one, custom, ClaimEdit.UNSET);
+        tick();
+        assertEquals(321, offset);
+        assertTrue(relative);
     }
 }

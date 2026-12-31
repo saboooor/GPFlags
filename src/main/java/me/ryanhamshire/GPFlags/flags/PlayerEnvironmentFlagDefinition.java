@@ -17,13 +17,20 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.player.PlayerQuitEvent;
 
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 
 /** Personal environment overrides, evaluated once the player has actually arrived. */
 public abstract class PlayerEnvironmentFlagDefinition extends PlayerMovementFlagDefinition {
+    /** Optional extension for changes that other plugins may veto. */
     @FunctionalInterface
-    protected interface Restoration {
+    protected interface Restoration extends Consumer<Player> {
         boolean restore(Player player, boolean endingSession);
+
+        @Override
+        default void accept(Player player) {
+            restore(player, false);
+        }
     }
 
     private static class OverrideState {
@@ -52,8 +59,17 @@ public abstract class PlayerEnvironmentFlagDefinition extends PlayerMovementFlag
     }
 
     protected abstract boolean matches(Player player, Flag flag);
-    protected abstract Restoration capture(Player player);
+    protected abstract Consumer<Player> capture(Player player);
     protected abstract void apply(Player player, Flag flag);
+
+    private Restoration captureRestoration(Player player) {
+        Consumer<Player> previous = capture(player);
+        if (previous instanceof Restoration) return (Restoration) previous;
+        return (target, endingSession) -> {
+            previous.accept(target);
+            return true;
+        };
+    }
 
     @Override
     @EventHandler
@@ -156,7 +172,7 @@ public abstract class PlayerEnvironmentFlagDefinition extends PlayerMovementFlag
             } else if (!matches(player, desired)) {
                 OverrideState before = active.get(id);
                 Restoration restore = before != null && matches(player, before.applied)
-                        ? before.restore : capture(player);
+                        ? before.restore : captureRestoration(player);
                 try {
                     apply(player, desired);
                 } finally {

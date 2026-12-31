@@ -10,6 +10,8 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.function.Consumer;
+
 public class FlagDef_PlayerTime extends PlayerEnvironmentFlagDefinition {
 
     public FlagDef_PlayerTime(FlagManager manager, GPFlags plugin) {
@@ -35,14 +37,11 @@ public class FlagDef_PlayerTime extends PlayerEnvironmentFlagDefinition {
     }
 
     @Override
-    protected Restoration capture(Player player) {
+    protected Consumer<Player> capture(Player player) {
         long offset = player.getPlayerTimeOffset();
         boolean relative = player.isPlayerTimeRelative();
-        return (target, endingSession) -> {
-            if (relative && offset == 0) target.resetPlayerTime();
-            else target.setPlayerTime(offset, relative);
-            return true;
-        };
+        if (relative && offset == 0) return Player::resetPlayerTime;
+        return p -> p.setPlayerTime(offset, relative);
     }
 
     @Override
